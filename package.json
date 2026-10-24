@@ -14,16 +14,19 @@
       "import": "./dist/minibum.core.js"
     },
     "./core.min": {
+      "types": "./dist/core.d.ts",
       "import": "./dist/minibum.core.min.js"
     },
     "./min": {
+      "types": "./dist/wrapper.d.ts",
       "import": "./dist/minibum.wrapper.min.js"
     }
   },
   "files": [
-    "dist/",
-    "README.md",
-    "!dist/**/*.min.js"
+    "dist/*.js",
+    "dist/*.js.map",
+    "dist/*.d.ts",
+    "README.md"
   ],
   "repository": {
     "type": "git",
@@ -32,7 +35,10 @@
   "scripts": {
     "build": "rollup -c && npm run build:types",
     "build:watch": "rollup -c -w",
-    "build:types": "node generate-types.js"
+    "build:types": "node generate-types.js",
+    "test": "node --test tests/diffing.test.js tests/signals.test.js",
+    "test:package": "node --test tests/package.test.js",
+    "test:types": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext tests/public-api.ts"
   },
   "keywords": [
     "vanilla-js",
@@ -51,7 +57,9 @@
   "devDependencies": {
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-terser": "^1.0.0",
-    "rollup": "^4.63.1"
+    "@typescript/typescript6": "^6.0.2",
+    "rollup": "^4.63.1",
+    "rollup-plugin-dts": "^6.5.1"
   },
   "dependencies": {
     "typescript": "^7.0.2"

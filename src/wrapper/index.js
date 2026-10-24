@@ -26,18 +26,19 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
  *   type Writable<T> = { -readonly [K in keyof T]: T[K] }
  */
 
-/** @template T @typedef {import("./Signal.js").default<T>} Signal */
+/** @template T @typedef {import("../signal/Signal_instance.js").default<T>} Signal */
 
 /**
- * @typedef {import("../core/element.js").ElementInterface} ElementInterface
+ * @typedef {import("../core/element.js").default<any>} ElementInterface
  */
 
 /**
- * @callback FragmentFactory
- * @param {...(Node|string|number|Signal<any>)} children
- * @returns {ElementInterface}
+ * @typedef {{
+ * (...children: (Node|string|number|boolean|null|undefined|Signal<any>|ElementInterface|import("../core/listElement.js").default<any>|import("../core/conditionalElement.js").default<any>|any[])[]): import("../core/fragment.js").default;
+ * (options: import("../core/fragment.js").FragmentProps & { children?: any }): import("../core/fragment.js").default;
+ * }} FragmentFactory
  *
- * Creates a safe document fragment with children.
+ * Creates a managed sibling range; accepts children or { children, $descendants }.
  *
  * @example
  * E.fragment(
@@ -50,7 +51,7 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
 /**
  * @callback TextFactory
  * @template T
- * @param {string|number|Signal} text
+ * @param {string|number|Signal<any>} text
  * @returns {ElementInterface}
  *
  * Creates a reactive text node.
@@ -60,34 +61,11 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
  */
 
 /**
- * @callback ListFactory
- * @template T
- * @param {Signal} signal - A reactive signal source
- * @param {(item: any, index: number) => Node} mapFn - Function mapping items to DOM nodes
- * @returns {ElementInterface}
- *
- * Creates a reactive foreach list renderer.
- *
- * @example
- * E.list($signal([1, 2, 3]), (item, index) =>
- *   E.div({ class: "list-item" }, `Item ${index}: ${item}`)
- * );
+ * @typedef {<T>(signal: Signal<T[]>, mapFn: (item: T, index: number) => ElementInterface, options?: import("../core/listElement.js").ListOptions<T>) => import("../core/listElement.js").default<T>} ListFactory
  */
 
 /**
- * @callback CondFactory
- * @template T
- * @param {Signal} signal - A reactive signal source
- * @param {(value: any) => Node} condFn - Function that returns a node depending on signal value
- * @returns {ElementInterface}
- *
- * Creates a reactive conditional renderer.
- *
- * @example
- * E.cond($signal(true), (v) => {
- *   console.log("Conditional render, value:", v);
- *   return E.div({ class: "conditional" }, "Condition is ", v.toString());
- * });
+ * @typedef {<S extends Signal<any> | Signal<any>[]>(signals: S, condFn: (value: import("../core/conditionalElement.js").SignalValues<S>) => ElementInterface | null | boolean, options?: import("../core/conditionalElement.js").ConditionalOptions) => import("../core/conditionalElement.js").default<S>} CondFactory
  */
 
 /**
@@ -99,24 +77,11 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
  */
 
 /**
- * A function to add reactivity to existing DOM nodes.
- *
- * This can be used to select nodes by a CSS selector, a single Node, or a NodeList,
- * and then apply attributes or reactive behavior to them.
- *
- * @template {keyof HTMLElementTagNameMap} T
- * @callback Query
- * @param {string|string[]|Node|NodeList} query
- *   The target for reactivity. Can be:
- *   - A CSS selector string (or an array of selectors) (e.g., `#id`, `.class`)
- *   - A single DOM Node
- *   - A NodeList of DOM nodes
- * @param {Partial<Writable<HTMLElementTagNameMap[T]>>} [attributes]
- *   Attributes or reactive bindings to apply to the selected node(s).
- * @returns {ElementInterface|ElementInterface[]|void}
- *
- * @example
- * E.$("body", { style: "background-color: lightyellow;" });
+ * @template [T=any]
+ * @typedef {{
+ * (query: string | Node, attributes?: ElementProps): ElementInterface;
+ * (query: string[] | NodeList | HTMLCollection, attributes?: ElementProps): ElementInterface[];
+ * }} Query
  */
 
 /**
@@ -124,7 +89,7 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
  * @property {FragmentFactory} fragment - Create a document fragment
  * @property {ListFactory} list - Create a reactive foreach list
  * @property {CondFactory} cond - Create a conditional renderer
- * @property {Query<any>} $ - Query existing DOM nodes and add reactivity
+ * @property {Query} $ - Query existing DOM nodes and add reactivity
  */
 
 /**
@@ -134,10 +99,7 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
 /**
  * @typedef {ElementFactory & {
  *   [K in keyof HTMLElementTagNameMap]:
- *     (
- *       attributes?: Partial<Writable<HTMLElementTagNameMap[K]>> & ElementProps,
- *       ...children: (string|number|boolean|Node)[]
- *     ) => HTMLElementTagNameMap[K]
+ *     (...args: any[]) => ElementInterface
  * }} FullElementFactory
  */
 
@@ -146,42 +108,7 @@ const E = _init_();
 
 export default E;
 
-/** @template T @typedef {import("./Signal_instance.js").default<T>} SignalInterface */
-
-/**
- * @callback SignalFactory
- * @template T
- * @param {T | (() => T) | undefined} [initialValue]
- * @returns {SignalInterface<T>}
- */
-
-/**
- * @callback ComputedFactory
- * @template T
- * @param {() => T} fn
- * @param {Array<SignalInterface<any>>} [dependencies]
- * @returns {SignalInterface<T>}
- */
-
-/**
- * Create a new Signal instance.
- *
- * @internal
- * @template T
- * @param {T | (() => T) | undefined} [initialValue] - Initial value or thunk.
- * @returns {SignalInterface<T>}
- */
-
-/** @type {SignalFactory} */
-export { $signal };
-
-/**
- * Create a computed Signal from an array of signals.
- *
- * @template T
- * @param {() => T} fn - Compute function.
- * @param {Array<SignalInterface<any>>} [dependencies] - Array of Signal instances to track.
- * @returns {SignalInterface<T>}
- */
-/** @type {ComputedFactory} */
-export { $computed };
+/** @template T @typedef {Signal<T>} SignalInterface */
+/** @typedef {typeof $signal} SignalFactory */
+/** @typedef {typeof $computed} ComputedFactory */
+export { $signal, $computed };

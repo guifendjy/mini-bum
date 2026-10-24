@@ -33,8 +33,87 @@ npm install minibum
 - 🪡 Fine-grained reactivity—control
 - 📆 Built-in signals, subscriptions and directives
 - 🧹 Dynamic DOM generation
-- ⟳ Reactive lists and conditionals
+- ⟳ Reactive lists and conditionals, including adoption of existing DOM nodes
 - 🁬 Designed with simplicity and learning in mind
+
+## Create or adopt DOM content
+
+```js
+import E, { $signal } from "minibum";
+
+const count = $signal(0);
+E.button({
+  textContent: count.derived(value => `Count: ${value}`),
+  onclick: () => count.value++,
+}).render(document.body);
+```
+
+You can also keep existing nodes. Given an element with `id="details"` already
+in the page:
+
+```js
+const visible = $signal(true);
+const details = E.cond(visible, show => show, {
+  node: document.querySelector("#details"),
+}).render();
+
+visible.value = false; // Detach the existing node.
+visible.value = true;  // Reinsert that same node.
+// When finished: details.destroy();
+```
+
+Lists can adopt existing rows and reuse them as data changes or moves, using
+stable keys. Existing two-argument list and conditional calls still work.
+See the [wrapper guide](./docs/wrapper/README.md) for practical examples and the
+[core guide](./docs/core/README.md) for constructor options, key selection,
+rendering, and cleanup.
+
+## Fragments and scoped descendant bindings
+
+`E.fragment(...)` owns a group of siblings using persistent comment boundaries.
+It can be a keyed list row or conditional branch, so multiple nodes move and
+clean up together without a wrapper element. Mount with `render(parent)` or use
+it as a child; `.element` alone is only the start boundary.
+
+`$descendants` attaches ordinary props, signals, and handlers inside existing
+markup without rebuilding it:
+
+```js
+const name = $signal("Ada");
+const profile = E.$("#profile", {
+  $descendants: {
+    ".name": { textContent: name },
+    "button": { onclick: () => console.log(name.value) },
+  },
+});
+```
+
+For adopted list rows, share the same `$descendants` props factory between
+`adopt(node, item)` and the regular row callback. Adoption binds existing nodes
+once; later changed-row patches refresh their props, handlers, and subscriptions.
+Explicit `groups`/`groupKey`/`adoptGroup` options provide the same ownership for
+multiple siblings per item. See the [wrapper walkthrough](./docs/wrapper/README.md#bind-inside-adopted-rows)
+and [core API](./docs/core/README.md#bind-descendants-of-existing-nodes) for matching,
+initial input values, retained hiding, and cleanup rules.
+
+### Retained conditional fallback
+
+Use `E.cond(visible, value => value, { node: primary, fallback: alternate })`
+to alternate two existing nodes or managed fragments at one anchor. Both retain
+state and active bindings while hidden; `destroy()` cleans up both. `fallback`
+requires `node`. See the [wrapper guide](./docs/wrapper/README.md#retain-a-fallback-branch)
+for placement and lifecycle details.
+
+## Development checks
+
+Run `npm test` for diff regressions, `npm run build` to build bundles and public
+declarations, and `npm run test:types` to check a TypeScript consumer.
+After building, `npm run test:package` checks an extracted npm package under
+NodeNext and Bundler resolution, including all four public entry points.
+Declarations ship as `core.d.ts` and `wrapper.d.ts`; intermediate helper
+declarations are generated in a temporary directory and removed after the build.
+For native DOM regressions, run `python3 tests/serve.py` and open
+`http://127.0.0.1:8766/tests/controllers.html`. The page reports each test result.
 
 ## Contributing
 

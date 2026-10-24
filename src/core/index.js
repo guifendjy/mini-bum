@@ -28,3 +28,5 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
 
 export { Element, ListElement, ConditionalElement };
 export { $signal, $computed };
+
+export { default as Fragment } from "./fragment.js";

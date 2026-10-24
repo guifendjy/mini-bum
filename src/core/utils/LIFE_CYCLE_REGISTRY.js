@@ -36,6 +36,15 @@ let LIFE_CYCLE_REGISTRY = {
     this.intersectionObserver.observe(element);
   },
 
+  unregister(element) {
+    const record = this.registry.get(element);
+    if (!record) return;
+    clearTimeout(record.debounceTimer);
+    this.executeUnmount(record);
+    this.intersectionObserver.unobserve(element);
+    this.registry.delete(element);
+  },
+
   handleIntersection(entries) {
     entries.forEach((entry) => {
       const record = this.registry.get(entry.target);

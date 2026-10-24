@@ -1,4 +1,4 @@
-import { Element, ConditionalElement, ListElement } from "../core/index.js";
+import { Element, Fragment, ConditionalElement, ListElement } from "../core/index.js";
 
 /**@internal */
 export default function _init_() {
@@ -82,22 +82,26 @@ export default function _init_() {
 
 /**@internal */
 function conditional() {
-  return function (signals, callback) {
-    return new ConditionalElement(signals, callback);
+  return function (signals, callback, options) {
+    return new ConditionalElement(signals, callback, options);
   };
 }
 
 /**@internal */
 function listRendering() {
-  return function (signal, callback) {
-    return new ListElement(signal, callback);
+  return function (signal, callback, options) {
+    return new ListElement(signal, callback, options);
   };
 }
 
 /**@internal */
 function fragmentRendering() {
   return function (...children) {
-    return new Element(document.createDocumentFragment(), null, children);
+    if (children.length === 1 && children[0] && Object.getPrototypeOf(children[0]) === Object.prototype) {
+      const { children: content = [], ...props } = children[0];
+      return new Fragment(Array.isArray(content) ? content : [content], props);
+    }
+    return new Fragment(children);
   };
 }
 

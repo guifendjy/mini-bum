@@ -1,47 +1,60 @@
-import { execSync } from 'child_process';
-import fs from 'fs';
-import path from 'path';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { rollup } from 'rollup';
+import { dts } from 'rollup-plugin-dts';
 
-// 1. Define your exact entry points and where they should go
-const tasks = [
-  { input: 'src/core/index.js', output: 'dist/core.d.ts' },
-  { input: 'src/wrapper/index.js', output: 'dist/wrapper.d.ts' }
-];
-
-// Create a clean temporary directory for the tsc output
-const tempDir = path.join(process.cwd(), '.tsc-temp');
-
+// Intermediate declarations are implementation details, never package contents.
+const output = fs.mkdtempSync(path.join(os.tmpdir(), 'minibum-types-'));
+const bundled = path.join(output, 'bundled');
 try {
-  // 2. Loop through each entry point individually
-  tasks.forEach(task => {
-    console.log(`Extracting types from: ${task.input}...`);
-    
-    // Clean up temp directory before running
-    if (fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true });
-
-    // Run native tsc targeting just this file, forcing it to ignore other files via --noResolve
-    execSync(`npx tsc ${task.input} --declaration --allowJs --emitDeclarationOnly --noResolve --outDir ${tempDir}`, { stdio: 'inherit' });
-
-    // Find the generated file inside the temp folder (e.g. index.d.ts or admin.d.ts)
-    const baseName = path.basename(task.input, path.extname(task.input)) + '.d.ts';
-    const generatedFilePath = path.join(tempDir, baseName);
-
-    if (fs.existsSync(generatedFilePath)) {
-      // Ensure the target directory exists
-      const targetDir = path.dirname(task.output);
-      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-
-      // Copy the file to your exact custom name and flat location
-      fs.copyFileSync(generatedFilePath, task.output);
-      console.log(`✓ Successfully saved to: ${task.output}`);
-    } else {
-      console.error(`✕ Failed to find generated types for ${task.input}`);
-    }
+  execFileSync(process.execPath, [
+    'node_modules/typescript/bin/tsc',
+    'src/core/index.js', 'src/wrapper/index.js',
+    '--declaration', '--allowJs', '--emitDeclarationOnly',
+    '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
+    '--rootDir', 'src', '--outDir', output, '--stripInternal',
+  ], { stdio: 'inherit' });
+  // Name the types consumers need for annotations without exporting runtime helpers.
+  fs.appendFileSync(path.join(output, 'core/index.d.ts'), `
+  export type { default as Signal } from '../signal/Signal_instance.js';
+  export type { ElementProps } from './element.js';
+  export type { FragmentProps } from './fragment.js';
+  export type { ListOptions } from './listElement.js';
+  export type { ConditionalOptions, SignalValues } from './conditionalElement.js';
+  `);
+  const bundle = await rollup({
+    input: { core: path.join(output, 'core/index.d.ts'), wrapper: path.join(output, 'wrapper/index.d.ts') },
+    plugins: [dts()],
+    onwarn(warning, warn) {
+      if (warning.code === 'MISSING_EXPORT' || warning.code === 'UNRESOLVED_IMPORT') {
+        throw new Error(warning.message);
+      }
+      warn(warning);
+    },
   });
-
-} catch (error) {
-  console.error('Error generating types:', error.message);
+  try {
+    await bundle.write({
+      dir: bundled, entryFileNames: '[name].d.ts', chunkFileNames: 'public-api.d.ts', format: 'es',
+    });
+  } finally {
+    await bundle.close();
+  }
+  // The declaration bundler promotes class re-exports to values. Signal is
+  // exposed only as a type; the runtime API creates it through $signal.
+  const coreFile = path.join(bundled, 'core.d.ts');
+  const core = fs.readFileSync(coreFile, 'utf8');
+  fs.writeFileSync(coreFile, core.replace(/^(export \{[^\n]*?)(\w+(?:\$\d+)? as Signal)(?=[, }])/m, '$1type $2'));
+  fs.mkdirSync('dist', { recursive: true });
+  for (const file of fs.readdirSync('dist')) {
+    if (file.endsWith('.d.ts')) fs.rmSync(path.join('dist', file));
+  }
+  for (const file of fs.readdirSync(bundled)) {
+    fs.copyFileSync(path.join(bundled, file), path.join('dist', file));
+  }
+  fs.rmSync('dist/types', { recursive: true, force: true });
+  console.log('Generated bundled public API declarations.');
 } finally {
-  // Clean up the temp directory when finished
-  if (fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true });
+  fs.rmSync(output, { recursive: true, force: true });
 }

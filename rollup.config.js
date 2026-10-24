@@ -1,10 +1,16 @@
 import { nodeResolve } from "@rollup/plugin-node-resolve";
 import terser from "@rollup/plugin-terser";
 
+function onwarn(warning, warn) {
+  if (warning.code === 'CIRCULAR_DEPENDENCY') throw new Error(warning.message);
+  warn(warning);
+}
+
 export default [
   // Core bundle
   {
     input: "src/core/index.js",
+    onwarn,
     output: [
       {
         file: "dist/minibum.core.js",
@@ -29,6 +35,7 @@ export default [
   // Wrapper bundle
   {
     input: "src/wrapper/index.js",
+    onwarn,
     output: [
       {
         file: "dist/minibum.wrapper.js",

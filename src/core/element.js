@@ -2,14 +2,14 @@ import LIFE_CYCLE_REGISTRY from "./utils/LIFE_CYCLE_REGISTRY.js";
 import createNode from "./utils/createNode.js";
 import setAttr from "./utils/setAttributeSmart.js";
 import tokenizeString from "./utils/tokenizeString.js";
-import shallowEqual from "./utils/shallowEqual.js";
+import { insertRange } from "./utils/range.js";
 import isNotElementInstance from "./utils/isNotElementInstance.js";
 import Signal from "../signal/Signal_instance.js";
 
-/** @template T @typedef {import("./Signal.js").default<T>} SignalInterface */
+/** @template T @typedef {import("../signal/Signal_instance.js").default<T>} SignalInterface */
 /**
  * ClassMap - A map of class names to their activation state.
- * @typedef {Object.<string, boolean|string|SignalInterface<any>> & { $static?: string }} ClassMap
+ * @typedef {Record<string, boolean|string|SignalInterface<any>> & { $static?: string }} ClassMap
  * @description
  * Primary use: { "active": true, "hidden": $someSignalInterface }.
  * Use "$static" for raw class strings.
@@ -17,12 +17,13 @@ import Signal from "../signal/Signal_instance.js";
 
 /**
  * StyleMap - A map of CSS properties to their values.
- * @typedef {Object.<string, string|number|SignalInterface<any>> & { $static?: string }} StyleMap
+ * @typedef {Record<string, string|number|SignalInterface<any>> & { $static?: string }} StyleMap
  */
 
 /**
  * ElementProps - Configuration for Element factory functions.
- * * @typedef {Object} ElementProps
+ * @typedef {Record<string, any>} ElementProps
+ * @property {Record<string, ElementProps>} [$descendants] Scoped selectors mapped to props for existing descendants.
  * @property {SignalInterface<Node>} [$ref] - Receives the raw DOM node reference.
  * @property {SignalInterface<String>} [$bind] - Two-way data binding for input elements.
  * @property {SignalInterface<Array>} [$bindGroup] - Two-way binding for radio/checkbox groups.
@@ -30,8 +31,8 @@ import Signal from "../signal/Signal_instance.js";
  * * @property {string|ClassMap} [class] - Accepts a static string or a ClassMap object.
  * @property {string|ClassMap} [className] - Alias for class.
  * @property {string|StyleMap} [style] - Accepts a static CSS string or a StyleMap object.
- * * @property {string|number|boolean} [textContent] - Static text content. (For reactive text, pass a SignalInterface to children instead).
- * * @property {Object.<string, any>} [attributes] - Catch-all for additional attributes and event listeners (e.g., onclick).
+ * * @property {string|number|boolean|SignalInterface<any>} [textContent] - Static text content. (For reactive text, pass a SignalInterface to children instead).
+ * * @property {Record<string, any>} [attributes] - Catch-all for additional attributes and event listeners (e.g., onclick).
  */
 
 /**
@@ -42,14 +43,9 @@ import Signal from "../signal/Signal_instance.js";
  * @property {HTMLElement|null} element - the underlying DOM Node or null when destroyed.
  * @property {Object} rawProps - props passed to the constructor (useful for diffing).
  * @property {Array<ElementInterface<any>|Node|string|null>} children - normalized child instances.
- * @property {function(): ElementInterface<any>} render - (re)creates/initializes the instance and returns itself.
- * @property {function(): void} destroy - cleanup and detach the element.
- * @property {function(ElementInterface<P>): void} updateProps - patch this instance using another instance.
- */
-
-/**
- * SignalInterface type imported from SignalInterface_instance.js
- * @typedef {import("../SignalInterface/SignalInterface_instance.js").SignalInterface<any>} SignalInterface
+ * @property {(target?: Node) => ElementInterface<any>} render - (re)creates/initializes the instance and returns itself.
+ * @property {() => void} destroy - cleanup and detach the element.
+ * @property {(instance: ElementInterface<P>) => void} updateProps - patch this instance using another instance.
  */
 
 /**
@@ -68,7 +64,7 @@ import Signal from "../signal/Signal_instance.js";
  */
 
 /**
- * @template P
+ * @template [P=any]
  * @implements {ElementInterface<P>}
  */
 export default class Element {
@@ -76,15 +72,23 @@ export default class Element {
   #listeners = [];
   #bindings = [];
   #unSubs = [];
-  #specialAttributes = ["$ref", "$bind", "$bindGroup", "$static", "onMount", "replayOnVisible"]; // should probably be a constant somewhere else.
+  #specialAttributes = [
+    "$ref",
+    "$bind",
+    "$bindGroup",
+    "$static",
+    "onMount",
+    "replayOnVisible",
+  ]; // should probably be a constant somewhere else.
   #directives = {};
   #tag = "";
+  #descendants = new Map();
 
   /**
    * Element constructor
    * @param {string|Node} [type] - tag name or existing Node
-   * @param {ElementProps} [props] - Props of the element.
-   * @param {string|number|Node|Array<Node|string|number>|import("../SignalInterface/SignalInterface_instance.js").SignalInterface<any>} [children] - Child nodes or reactive bindings.
+   * @param {ElementProps|null} [props] - Props of the element.
+   * @param {string|number|boolean|Node|ElementInterface<any>|Array<any>|SignalInterface<any>|null} [children] - Child nodes or reactive bindings.
    */
   constructor(type = "", props = {}, children = []) {
     if (!type) throw new Error("Error: expected at least a type.");
@@ -111,6 +115,11 @@ export default class Element {
    * @returns {Element} This Element instance.
    */
   render(target) {
+    if (this.element) {
+      if (target) insertRange(this, target);
+      return this;
+    }
+
     this.element =
       this.#tag instanceof Node || this.#tag instanceof Element
         ? this.#tag
@@ -123,8 +132,14 @@ export default class Element {
     return this;
   }
 
+  /** @internal Read the target without initializing bindings or listeners. */
+  getTargetNode() {
+    return this.element || (this.#tag instanceof Node ? this.#tag : null);
+  }
+
   #initialize() {
     // 1. apply props
+
     if (this.#props) this.#applyProps();
     // 2. append children
     if (this.children) this.#appendChildren();
@@ -134,6 +149,7 @@ export default class Element {
     if (this.#directives) this.#initializeDirectives();
     // 5. attach listeners
     if (this.#isListener) this.#attachListeners();
+    this.#updateDescendants();
   }
 
   #removeSubs() {
@@ -152,8 +168,6 @@ export default class Element {
   }
   #clearDirectives() {
     if (this.#directives.$ref) this.#directives.$ref.value = null;
-    if (this.#directives.$bind) this.#directives.$bind.value = null;
-    if (this.#directives.$bindGroup) this.#directives.$bindGroup.value = null;
 
     this.#directives = {};
   }
@@ -187,10 +201,18 @@ export default class Element {
     this.children = [];
   }
 
-  destroy() {
+  /** @internal Release bindings without removing the adopted DOM node. */
+  disposeBindings() {
     this.#removeSubs();
     this.#removeListeners();
     this.#clearDirectives();
+    LIFE_CYCLE_REGISTRY.unregister(this.element);
+    for (const binding of this.#descendants.values()) binding.disposeBindings();
+    this.#descendants.clear();
+  }
+
+  destroy() {
+    this.disposeBindings();
     this.#destroyChildren();
 
     try {
@@ -202,25 +224,77 @@ export default class Element {
   }
 
   updateProps(newInstance) {
-    // extract props, listeners, bindings, directives from a dummy instance(created from a template - works like a virtual representation but no dom element get created- not rendered)
-    const newProps = newInstance.rawProps;
-
+    const newProps = newInstance.rawProps || {};
+    const previousMount = this.#directives.onMount;
+    this.#removeSubs();
     this.#removeListeners();
-
+    if (this.#directives.$ref !== newProps.$ref && this.#directives.$ref) {
+      this.#directives.$ref.value = null;
+    }
+    this.rawProps = newProps;
     this.#listeners = this.#getListeners(newProps);
     this.#props = this.#getProps(newProps);
+    this.#bindings = this.#getBindings(newProps);
     this.#directives = this.#getDirectives(newProps);
-
-    if (!shallowEqual(newProps, this.rawProps)) this.#applyProps();
+    this.#applyProps();
     this.#attachListeners();
-
-    this.rawProps = newProps || {};
-
+    this.#initializeBindings();
+    // Existing lifecycle registrations remain owned by the original node.
+    if (previousMount === this.#directives.onMount) {
+      const mount = this.#directives.onMount;
+      delete this.#directives.onMount;
+      this.#initializeDirectives();
+      if (mount) this.#directives.onMount = mount;
+    } else {
+      if (previousMount) LIFE_CYCLE_REGISTRY.unregister(this.element);
+      this.#initializeDirectives();
+    }
     for (let i = 0; i < newInstance.children.length; i++) {
-      // List and Cond Element does not have update props function
-      if (!(this.children[i] instanceof Element)) continue;
-      const newChildInstance = newInstance.children[i];
-      this.children[i].updateProps(newChildInstance);
+      if (this.children[i]?.updateProps)
+        this.children[i].updateProps(newInstance.children[i]);
+    }
+    this.#updateDescendants();
+  }
+
+  /** @internal Selector matches owned by this root; the root itself is excluded. */
+  matchDescendants(selector) {
+    return Array.from(this.element?.querySelectorAll?.(selector) || []);
+  }
+
+  #updateDescendants() {
+    const descriptions = new Map();
+    const map = this.rawProps.$descendants || {};
+    if (typeof map !== "object" || Array.isArray(map))
+      throw new TypeError("$descendants must be a selector-to-props map.");
+    for (const [selector, props] of Object.entries(map)) {
+      // Validate even when the owner's range is currently empty.
+      document.createElement("div").matches(selector);
+      if (
+        !props ||
+        typeof props !== "object" ||
+        Array.isArray(props) ||
+        "children" in props ||
+        "$descendants" in props
+      ) {
+        throw new TypeError(
+          "Descendant bindings require props without children or nested $descendants.",
+        );
+      }
+      for (const node of this.matchDescendants(selector)) {
+        descriptions.set(node, { ...descriptions.get(node), ...props });
+      }
+    }
+    for (const [node, binding] of this.#descendants) {
+      if (!descriptions.has(node)) {
+        binding.disposeBindings();
+        this.#descendants.delete(node);
+      }
+    }
+    for (const [node, props] of descriptions) {
+      const description = new Element(node, props);
+      const binding = this.#descendants.get(node);
+      if (binding) binding.updateProps(description);
+      else this.#descendants.set(node, description.render());
     }
   }
 
@@ -236,10 +310,8 @@ export default class Element {
     if (!this.children) return;
 
     this.children.forEach((child) => {
-      if (!child.element) {
-        const renderedInstance = child.render();
-        this.element.appendChild(renderedInstance.element);
-      }
+      if (!child.element) child.render();
+      insertRange(child, this.element);
     });
   }
 
@@ -524,7 +596,7 @@ export default class Element {
       const onChange = function ({ target }) {
         if (updating) return;
         updating = true;
-        group.value = radioType.sync(target.value);
+        sig.value = radioType.convert(target.value);
         updating = false;
       };
 
@@ -533,7 +605,7 @@ export default class Element {
       let unsub = sig.bind((v) => {
         if (updating) return;
         updating = true;
-        input.checked = radioType.sync(input.value) == v;
+        el.checked = radioType.convert(el.value) == v;
         updating = false;
       });
 
@@ -601,7 +673,7 @@ export default class Element {
   #isSignalInterface(value) {
     return (
       typeof value == "object" &&
-      value instanceof Signal &&
+      Signal.isSignal(value) &&
       typeof value.bind === "function"
     );
   }

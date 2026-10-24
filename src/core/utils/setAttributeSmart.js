@@ -102,7 +102,12 @@ function setClasses(el, value) {
 function setStyles(el, value) {
   if (typeof value === "object") {
     for (const [prop, val] of Object.entries(value)) {
-      val ? (el.style[prop] = val) : el.style.removeProperty(prop);
+      if (prop.startsWith("--")) {
+        if (val == null || val === false || val === "") el.style.removeProperty(prop);
+        else el.style.setProperty(prop, String(val));
+      } else {
+        el.style[prop] = val == null || val === false ? "" : val;
+      }
     }
   } else {
     el.style.cssText = sanitizeStyleString(value);

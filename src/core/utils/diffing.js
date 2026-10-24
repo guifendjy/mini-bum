@@ -1,44 +1,30 @@
-import uniqid from "./uniqId.js";
-/**@internal */
-// @ts-ignore
-import shallowEqual from "./shallowEqual.js";
-
+/**
+ * Internal LCS reconciliation over keyed entries, not DOM wrappers.
+ *
+ * identityKey: caller-supplied string or finite number identifying an item.
+ * occurrence: zero-based position among items with the same identityKey.
+ * entryKey: collision-safe encoding of identityKey's type, value and occurrence.
+ * Unique identity keys survive reordering. Duplicate keys match by occurrence,
+ * not object identity; removing the first duplicate reuses its entry for the next.
+ * No random IDs, object registry, cloning, or implicit state preservation occurs.
+ * Callers retain nextEntries as their next previousEntries after reconciliation.
+ * Adoption uses createEntries too, so seeded and subsequently diffed keys agree.
+ * @internal
+ */
 export default class LCSDiffEngine {
-  constructor() {
-    this.wrappedOld = [];
-    this.keyMap = new Map(); // Stable registry for object identities
-  }
-
-  /**
-   * gets the stable base key from the standardized item.
-   * Prioritizes IDs, then references, then content hashes.
-   */
-  #getBaseKey(item) {
-    // 1. Explicit ID (Survived the immutable clone)
-    if (item && typeof item === "object") {
-      const explicitId = item.id ?? item.key;
-      if (explicitId !== undefined) return `id:${explicitId}`;
-    }
-  }
-
-  /**
-   * Creates the final wrapped array with @count suffixes for duplicates.
-   */
-  #persistKeys(newArr) {
-    const wrappedNew = [];
-    const seenInThisPass = new Map();
-
-    for (let i = 0; i < newArr.length; i++) {
-      const item = newArr[i];
-      const baseKey = this.#getBaseKey(item);
-      const count = (seenInThisPass.get(baseKey) || 0) + 1;
-      seenInThisPass.set(baseKey, count);
-
-      const finalKey = `${baseKey}@${count}`;
-
-      wrappedNew.push({ key: finalKey, item });
-    }
-    return wrappedNew;
+  createEntries(items, getKey) {
+    const occurrences = new Map();
+    return items.map((item, index) => {
+      const identityKey = getKey(item, index);
+      if (typeof identityKey !== "string" &&
+          !(typeof identityKey === "number" && Number.isFinite(identityKey))) {
+        throw new TypeError("Item keys must be strings or finite numbers.");
+      }
+      const occurrence = occurrences.get(identityKey) || 0;
+      occurrences.set(identityKey, occurrence + 1);
+      const entryKey = JSON.stringify([typeof identityKey, identityKey, occurrence]);
+      return { identityKey, occurrence, entryKey, item, index };
+    });
   }
 
   #LCSKeys(oldArr, newArr) {
@@ -48,7 +34,7 @@ export default class LCSDiffEngine {
 
     for (let i = 1; i <= n; i++) {
       for (let j = 1; j <= m; j++) {
-        if (oldArr[i - 1].key === newArr[j - 1].key) {
+        if (oldArr[i - 1].entryKey === newArr[j - 1].entryKey) {
           dp[i][j] = dp[i - 1][j - 1] + 1;
         } else {
           dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
@@ -60,8 +46,8 @@ export default class LCSDiffEngine {
     let i = n,
       j = m;
     while (i > 0 && j > 0) {
-      if (oldArr[i - 1].key === newArr[j - 1].key) {
-        seq.unshift(oldArr[i - 1].key);
+      if (oldArr[i - 1].entryKey === newArr[j - 1].entryKey) {
+        seq.unshift(oldArr[i - 1].entryKey);
         i--;
         j--;
       } else if (dp[i - 1][j] > dp[i][j - 1]) {
@@ -74,38 +60,31 @@ export default class LCSDiffEngine {
     return seq;
   }
 
-  runDiff(oldArr, newArr) {
-    // 1. Initial Wrap
-    if (this.wrappedOld.length === 0 && oldArr.length > 0) {
-      this.wrappedOld = this.#persistKeys(oldArr);
-    }
-
-    const wrappedNew = this.#persistKeys(newArr);
-    this.wrappedNew = wrappedNew;
-
-    // 2. Prefix/Suffix Trimming (Bail out early)
+  /** Compare explicit snapshots; this engine retains no hidden previous state. */
+  diff(previousEntries, nextEntries) {
+    // Limit LCS computation to the changed middle.
     let start = 0;
-    let oldEnd = this.wrappedOld.length - 1;
-    let newEnd = wrappedNew.length - 1;
+    let oldEnd = previousEntries.length - 1;
+    let newEnd = nextEntries.length - 1;
 
     while (
       start <= oldEnd &&
       start <= newEnd &&
-      this.wrappedOld[start].key === wrappedNew[start].key
+      previousEntries[start].entryKey === nextEntries[start].entryKey
     ) {
       start++;
     }
     while (
       oldEnd >= start &&
       newEnd >= start &&
-      this.wrappedOld[oldEnd].key === wrappedNew[newEnd].key
+      previousEntries[oldEnd].entryKey === nextEntries[newEnd].entryKey
     ) {
       oldEnd--;
       newEnd--;
     }
 
-    const dirtyOld = this.wrappedOld.slice(start, oldEnd + 1);
-    const dirtyNew = wrappedNew.slice(start, newEnd + 1);
+    const dirtyOld = previousEntries.slice(start, oldEnd + 1);
+    const dirtyNew = nextEntries.slice(start, newEnd + 1);
 
     const middleLcsKeys =
       dirtyOld.length > 0 && dirtyNew.length > 0
@@ -113,36 +92,34 @@ export default class LCSDiffEngine {
         : [];
 
     const lcsKeys = [
-      ...this.wrappedOld.slice(0, start).map((w) => w.key),
+      ...previousEntries.slice(0, start).map((entry) => entry.entryKey),
       ...middleLcsKeys,
-      ...this.wrappedOld.slice(oldEnd + 1).map((w) => w.key),
+      ...previousEntries.slice(oldEnd + 1).map((entry) => entry.entryKey),
     ];
 
-    // 3. Map Instructions
+    // Describe reconciliation using entry keys, never DOM nodes.
     const instructionMap = new Map();
     const oldKeyMap = new Map(
-      this.wrappedOld.map((w, i) => [w.key, { item: w.item, index: i }]),
+      previousEntries.map((entry, index) => [entry.entryKey, { item: entry.item, index }]),
     );
-    const newKeys = new Set(wrappedNew.map((w) => w.key));
+    const newKeys = new Set(nextEntries.map((entry) => entry.entryKey));
 
     // Removals
-    for (const w of this.wrappedOld) {
-      if (!newKeys.has(w.key)) instructionMap.set(w.key, { type: "remove" });
+    for (const entry of previousEntries) {
+      if (!newKeys.has(entry.entryKey)) instructionMap.set(entry.entryKey, { type: "remove" });
     }
 
     // Add / Keep / Move
     let lcsPtr = 0;
-    for (const nw of wrappedNew) {
-      const key = nw.key;
+    for (const entry of nextEntries) {
+      const key = entry.entryKey;
       const oldEntry = oldKeyMap.get(key);
 
       if (!oldEntry) {
-        instructionMap.set(key, { type: "add", value: nw });
+        instructionMap.set(key, { type: "add", value: entry });
       } else {
         const isLCS = key === lcsKeys[lcsPtr];
-        const isPatched = oldEntry.item !== nw.item; // Immutable check
-        // NOTE: we can limit patches by check if the items's position(idx) has changed. 
-        // and compare based on value instead of reference that would limit patches.
+        const isPatched = oldEntry.item !== entry.item || oldEntry.index !== entry.index;
 
         if (isLCS) {
           instructionMap.set(key, { type: "keep", patch: isPatched });
@@ -153,7 +130,6 @@ export default class LCSDiffEngine {
       }
     }
 
-    this.wrappedOld = wrappedNew;
-    return instructionMap;
+    return { changes: instructionMap, nextEntries };
   }
 }

@@ -1,7 +1,8 @@
 import shallowEqual from "../core/utils/shallowEqual.js";
+const signalBrand = Symbol.for("minibum.signal");
 
 /**
- * @internal
+ * Public signal instance shape returned by $signal and $computed.
  *
  * Lightweight observable Signal.
  *
@@ -16,12 +17,21 @@ export default class Signal {
   static #scheduled = false;
   #observers = new Set();
   #currentValue;
+  #compute = null;
+  #dependencies = [];
+  #upstream = [];
+
+  /** @internal Recognize MiniBum signals across independently built entrypoints. */
+  static isSignal(value) {
+    return value != null && value[signalBrand] === true && typeof value.bind === "function";
+  }
 
   /**
    * Create a Signal.
    * @param {T | (() => T)} value Initial value or thunk that returns the initial value.
    */
   constructor(value) {
+    Object.defineProperty(this, signalBrand, { value: true });
     this.#currentValue = typeof value === "function" ? value() : value;
   }
 
@@ -47,6 +57,7 @@ export default class Signal {
    * @returns {T}
    */
   get value() {
+    if (this.#compute && !this.#upstream.length) this.#currentValue = this.#compute();
     return this.#currentValue;
   }
 
@@ -57,10 +68,20 @@ export default class Signal {
    */
   bind(callback) {
     if (!this.#observers.has(callback)) {
+      if (!this.#observers.size && this.#compute) {
+        this.#currentValue = this.#compute();
+        this.#upstream = this.#dependencies.map(dep =>
+          dep.bind(() => { this.value = this.#compute(); })
+        );
+      }
       this.#observers.add(callback);
       callback(this.value);
       return () => {
         this.#observers.delete(callback);
+        if (!this.#observers.size) {
+          this.#upstream.forEach(stop => stop());
+          this.#upstream = [];
+        }
       };
     }
     return () => {};
@@ -69,15 +90,11 @@ export default class Signal {
   /**
    * Create a derived signal computed from this signal.
    * @template U
-   * @param {(v: T) => U} computed Mapping function.
+   * @param {(v: T) => U} fnc Mapping function.
    * @returns {Signal<U>}  <-- Fixed: Using Class name 'Signal' instead of SignalInstance
    */
   derived(fnc) {
-    const derivedSignal = new Signal(fnc(this.value));
-    this.bind((v) => {
-      derivedSignal.value = fnc(v);
-    });
-    return derivedSignal;
+    return Signal.computed(fnc, [this]);
   }
 
   /**
@@ -88,23 +105,19 @@ export default class Signal {
    * @returns {Signal<R>}
    */
   static computed(fn, dependencies) {
+    dependencies = [...dependencies];
     const getDepValues = () => dependencies.map((dep) => dep.value);
     const out = new Signal(fn(...getDepValues()));
-    dependencies.forEach((dep) => {
-      dep.bind(() => {
-        out.value = fn(...getDepValues());
-      });
-    });
+    out.#compute = () => fn(...getDepValues());
+    out.#dependencies = dependencies;
     return out;
   }
 
-  /** @private */
   #notify() {
     if (!this.#observers.size) return;
     this.#observers.forEach((callback) => callback(this.value));
   }
 
-  /** @private */
   #flushQueue() {
     for (const sig of Signal.#queue) {
       sig.#notify();
@@ -116,10 +129,12 @@ export default class Signal {
 
 
 
+/** @template T @param {T | (() => T)} initialValue @returns {Signal<T>} */
 export function $signal(initialValue) {
   return new Signal(initialValue);
 }
 
+/** @template T @param {(...args: any[]) => T} fn @param {Signal<any>[]} dependencies @returns {Signal<T>} */
 export function $computed(fn, dependencies) {
   return Signal.computed(fn, dependencies);
 }
