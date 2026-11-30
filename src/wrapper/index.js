@@ -61,11 +61,11 @@ import { $signal, $computed } from "../signal/Signal_instance.js";
  */
 
 /**
- * @typedef {<T>(signal: Signal<T[]>, mapFn: (item: T, index: number) => ElementInterface, options?: import("../core/listElement.js").ListOptions<T>) => import("../core/listElement.js").default<T>} ListFactory
+ * @typedef {(<T>(signal: Signal<T[]>, mapFn: (item: T, index: number) => ElementInterface, options?: import("../core/listElement.js").ListOptions<T>) => import("../core/listElement.js").default<T>) & { adopt: typeof import("../core/listElement.js").default.adopt }} ListFactory
  */
 
 /**
- * @typedef {<S extends Signal<any> | Signal<any>[]>(signals: S, condFn: (value: import("../core/conditionalElement.js").SignalValues<S>) => ElementInterface | null | boolean, options?: import("../core/conditionalElement.js").ConditionalOptions) => import("../core/conditionalElement.js").default<S>} CondFactory
+ * @typedef {(<S extends Signal<any> | Signal<any>[]>(signals: S, condFn: (value: import("../core/conditionalElement.js").SignalValues<S>) => ElementInterface | null | boolean, options?: import("../core/conditionalElement.js").ConditionalOptions) => import("../core/conditionalElement.js").default<S>) & { adopt: typeof import("../core/conditionalElement.js").default.adopt }} CondFactory
  */
 
 /**

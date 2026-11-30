@@ -70,3 +70,23 @@ E.cond($signal(true), value => value, {
 });
 // @ts-expect-error fallback is a node or managed wrapper, not a selector string
 E.cond($signal(true), value => value, { node: document.body, fallback: '#preview' });
+
+// Explicit adoption factories retain inference and existing controller types.
+const explicitOptions = {
+  nodes: parent.children,
+  key: (item: {id: string, name: string}) => item.id,
+  nodeKey: (node: Node) => (node as HTMLElement).dataset.id!,
+  render: (item: {id: string, name: string}) => E.li(item.name),
+};
+E.list.adopt($signal([{id: 'a', name: 'A'}]), explicitOptions).render().destroy();
+ListElement.adopt($signal([{id: 'a', name: 'A'}]), explicitOptions);
+E.cond.adopt(visible, {node: document.createElement('div')});
+ConditionalElement.adopt([$signal(1), $signal(2)], {
+  node: document.createElement('div'), when: ([a, b]) => a < b,
+});
+// @ts-expect-error render is required
+E.list.adopt(items, {nodes: [], key: item => item.id, nodeKey: node => ''});
+// @ts-expect-error adoption requires node
+E.cond.adopt(visible, {});
+// @ts-expect-error predicate returns boolean
+E.cond.adopt(visible, {node: parent, when: value => E.p('wrong')});

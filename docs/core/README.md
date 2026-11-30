@@ -1,8 +1,25 @@
-# 🧱 MiniBum Core - @2.0
+# MiniBum Core
 
 Low-level DOM reactive engine using JavaScript classes and functional bindings.
 
 > ⚠️ Experimental. MIT licensed.
+
+## Elements, controllers, and adoption
+
+An element owns a DOM node and binds its props, events, and signals. List and
+conditional controllers manage the rendering of those elements. A fragment owns
+a range of siblings so they can move, hide, and be destroyed together.
+
+Adoption starts with existing DOM and preserves its node identity. It does not
+infer bindings from HTML: supply props and signals explicitly. Bindings apply
+their current values when initialized; props such as `textContent` or `innerHTML`
+can replace existing descendants. Give each node one owner.
+
+Use `new Element(node, props).render()` for one existing node,
+`ListElement.adopt(signal, options)` for existing list rows, and
+`ConditionalElement.adopt(signals, options)` for retained conditional content.
+The controller factories return unrendered controllers; call `.render()` to
+initialize them.
 
 ## Installation
 
@@ -15,6 +32,7 @@ npm install minibum
 ```js
 import {
   Element,
+  Fragment,
   $signal,
   $computed,
   ListElement,
@@ -70,13 +88,16 @@ const total = $computed(
   [items],
 );
 
-// computed can also be used for side-effect callbacks without returning a value(if any signal passed in the dependency array changes then the callback will be called)
-$computed(() => {
-  doSideEffect();
-}, [...signals]);
+// Subscribe explicitly when you need an ongoing side effect.
+const stop = total.bind((value) => console.log("Total:", value));
+// Later: stop();
 ```
 
-> Note: Updating a derived signal doesn't affect its source; only the source signal updates its derivations.
+Derived and computed calculations should be pure. They subscribe to their sources
+only while observed; reading an unobserved computed value recalculates it.
+Writing a derived signal does not update its source. `bind(callback)` invokes
+its callback immediately and returns an unsubscribe function. Later notifications
+are batched in microtasks; assign new arrays/objects instead of mutating in place.
 
 ### `new Element(type, attributes?, children?)`
 
@@ -107,11 +128,26 @@ const existingNode = document.createElement("p");
 new Element(existingNode, { textContent: "This is an existing node" }).render();
 ```
 
-`attributes` supports reactive bindings. `children` can be string, node, or array.
+`attributes` supports static values and signal bindings. Use DOM property or
+attribute names directly; event keys such as `onclick` attach listeners.
+`children` accepts elements, controllers, DOM nodes, signals, primitives, and
+nested arrays. Null, undefined, and false children are omitted. Signal children
+become reactive text nodes.
 
-### `class.$static`
+Passing an existing node adopts it when `render()` initializes the wrapper.
+Existing children remain unless content props replace them or explicit children
+are appended. To preserve current input state, seed binding signals from that
+node before rendering. `destroy()` removes the adopted node and releases bindings.
 
-Combine Static & Reactive Classes
+`updateProps(description)` patches a live instance using another unrendered
+`Element` description. It refreshes listeners and signal bindings and patches
+compatible existing child positions; it does not rebuild arbitrary child structure.
+This is also how retained list rows receive updated props.
+
+### Classes and styles
+
+`class` and `className` accept strings or maps of class names to booleans/signals.
+Use `$static` to combine static class names with reactive entries.
 
 ```js
 import { Element, $signal } from "minibum/core";
@@ -132,9 +168,27 @@ new Element(
 );
 ```
 
-### Lifecycle Hooks — onMount & onUnmount
+Styles accept a CSS string or a property map, including signals and CSS custom
+properties:
 
-onMount(el) is called when the element is inserted (or at least partially visible). It may return a cleanup function that runs on unmount.
+```js
+const color = $signal("navy");
+new Element(
+  "p",
+  {
+    style: { color, opacity: 0, "--accent": color },
+  },
+  "Styled text",
+).render(document.body);
+```
+
+False or null values clear individual style properties; numeric zero is preserved.
+
+### Lifecycle: `onMount` and its cleanup
+
+`onMount(el)` runs when the registered element is observed as visible. It may
+return a cleanup function; there is no separate `onUnmount` prop. Cleanup runs
+on destruction or observed DOM removal.
 
 ```js
 new Element(
@@ -149,7 +203,9 @@ new Element(
 );
 ```
 
-Note: Hooks are per-instance; they re-run if the element is destroyed and recreated.
+Use `replayOnVisible: true` to replay the hook as visibility changes.
+Retained conditional detachment can run cleanup; reinsertion does not guarantee
+that the hook will run again.
 
 ### Directive Definitions
 
@@ -230,7 +286,7 @@ props and listeners; it does not replace its child structure.
 - Keep keys stable across updates. Changing a key removes the old row and
   creates a new one.
 
-**Adopt rows already in the page**
+### `ListElement.adopt(signal, options)`
 
 Given this HTML:
 
@@ -249,17 +305,14 @@ const items = $signal([
 ]);
 const rowProps = (item) => ({ textContent: item.name });
 
-const list = new ListElement(
-  items,
-  (item) => new Element("li", rowProps(item)),
-  {
-    key: (item) => item.id,
-    nodes: parent.querySelectorAll("li[data-id]"),
-    nodeKey: (node) => Number(node.getAttribute("data-id")),
-    adopt: (node, item) => new Element(node, rowProps(item)),
-    parent,
-  },
-).render();
+const list = ListElement.adopt(items, {
+  render: (item) => new Element("li", rowProps(item)),
+  key: (item) => item.id,
+  nodes: parent.querySelectorAll("li[data-id]"),
+  nodeKey: (node) => Number(node.getAttribute("data-id")),
+  adopt: (node, item) => new Element(node, rowProps(item)),
+  parent,
+}).render();
 
 items.value = [
   { id: 1, name: "Ripe pear" },
@@ -268,13 +321,25 @@ items.value = [
 // The original li nodes are reused and reordered.
 ```
 
+`ListElement.adopt(signal, options)` requires `key`, `render`, and exactly one
+of `nodes` or `groups`. For single-node rows, `nodeKey` is required; for groups,
+`groupKey` is required. `adopt` and `adoptGroup` are optional initializers.
+
+`render(item, index)` returns an unrendered row description. It creates rows for
+items without an existing node and supplies fresh props for retained rows when
+an item or its index changes. It is not called to render a duplicate of every
+adopted row. `adopt(node, item, index)` binds a matched existing row once.
+Share a props factory between both callbacks so patches refresh values, event
+closures, and subscriptions consistently. List adoption can create new DOM as
+the data grows; it is not limited to the supplied initial nodes.
+
 Adoption options:
 
 - `nodes`: an array, iterable, `NodeList`, or `HTMLCollection` of existing nodes
   in DOM order. The collection is read once during `render()`.
 - `key` and `nodeKey`: required for adoption. They must produce matching values
   **and types**. Every supplied node must match one current item; items without
-  a supplied node are created by the regular callback. Duplicate nodes, duplicate
+  a supplied node are created by the `render` callback. Duplicate nodes, duplicate
   keys, and unmatched nodes are rejected.
 - `adopt(node, item, index)`: optional, called once per adopted row. Return an
   `Element` for that exact node, with any initial props and bindings. It may
@@ -288,7 +353,7 @@ Adoption options:
 
 Adoption inserts the anchor automatically: **do not append `list.element` again**.
 Subsequent updates manage only the list's rows, leaving unrelated siblings intact.
-The `adopt` callback configures existing rows; the regular callback describes new
+The `adopt` callback configures existing rows; the `render` callback describes new
 rows and later prop updates. Use compatible props and child structures in both.
 Existing descendants are preserved unless a prop such as `textContent` replaces
 them. Use an explicit `$descendants` map to bind inside the retained markup (see below).
@@ -330,9 +395,10 @@ to set attributes, styles, or listeners directly.
 const parent = document.querySelector("dl");
 const items = $signal([{ id: "name", term: "Name", detail: "Ada" }]);
 // Existing markup: <dt data-id="name">Name</dt><dd>Ada</dd>
+// This example assumes no whitespace text nodes between dt and dd.
 const groups = Array.from(parent.querySelectorAll("dt[data-id]"), (term) => [
   term,
-  term.nextElementSibling,
+  term.nextSibling,
 ]);
 const props = (item) => ({
   $descendants: {
@@ -340,17 +406,15 @@ const props = (item) => ({
     dd: { textContent: item.detail },
   },
 });
-const list = new ListElement(
-  items,
-  (item) => new Fragment([new Element("dt"), new Element("dd")], props(item)),
-  {
-    key: (item) => item.id,
-    groups,
-    groupKey: (nodes) => nodes[0].getAttribute("data-id"),
-    adoptGroup: (nodes, item) => new Fragment(nodes, props(item)),
-    parent,
-  },
-).render();
+const list = ListElement.adopt(items, {
+  render: (item) =>
+    new Fragment([new Element("dt"), new Element("dd")], props(item)),
+  key: (item) => item.id,
+  groups,
+  groupKey: (nodes) => nodes[0].getAttribute("data-id"),
+  adoptGroup: (nodes, item) => new Fragment(nodes, props(item)),
+  parent,
+}).render();
 ```
 
 `groups` and `nodes` are mutually exclusive. Each group is snapshotted once and
@@ -363,7 +427,7 @@ detached content. `before` has the same meaning as for single-node adoption.
 
 `adoptGroup(nodes, item, index)` must return a `Fragment` containing exactly
 those nodes in that order. If omitted, the nodes are wrapped without initial
-bindings. The ordinary item callback supplies new rows and later descriptions;
+bindings. The `render` callback supplies new rows and later descriptions;
 keep its child positions compatible with the adopted group. The controller
 moves or removes each complete range, leaving unrelated siblings alone.
 
@@ -386,25 +450,22 @@ const rowProps = (item) => ({
     button: { onclick: () => (selected.value = item.id) },
   },
 });
-const list = new ListElement(
-  items,
-  (item) =>
+const list = ListElement.adopt(items, {
+  render: (item) =>
     new Element("li", rowProps(item), [
       new Element("span", { class: "name" }),
       new Element("button", { textContent: "Open" }),
     ]),
-  {
-    key: (item) => item.id,
-    nodes: parent.querySelectorAll("li[data-id]"),
-    nodeKey: (node) => node.getAttribute("data-id"),
-    adopt: (node, item) => new Element(node, rowProps(item)),
-  },
-).render();
+  key: (item) => item.id,
+  nodes: parent.querySelectorAll("li[data-id]"),
+  nodeKey: (node) => node.getAttribute("data-id"),
+  adopt: (node, item) => new Element(node, rowProps(item)),
+}).render();
 items.value = [{ id: "a", name: "Ada Lovelace" }];
 ```
 
 Here `adopt` runs once: it binds the existing span and button in place. The
-regular item callback is used on later changed-item/index patches; its new
+`render` callback is used on later changed-item/index patches; its new
 `rowProps` refreshes the retained row's descendant matches and replaces handlers
 and signal subscriptions. It does not render a second row. Share `rowProps`
 between the two callbacks so initial adoption and later updates stay consistent.
@@ -422,8 +483,6 @@ Pass a signal itself (for example, `textContent: nameSignal`), rather than its
 `.value`, for live updates. Derived signals also work in individual style props,
 including `textDecoration: selected.derived(v => v === item.id && "underline")`.
 A false or null style value clears that property; numeric zero is preserved.
-MiniBum signals are recognized across the core and wrapper bundles when both
-use this implementation. Rebuild both bundles when upgrading.
 
 Prop patches unsubscribe the previous descendant bindings before attaching new
 ones. Derived and computed signals subscribe upstream only while they have
@@ -471,7 +530,7 @@ const message = new ConditionalElement(
 new Element("section", {}, [message]).render(document.body);
 ```
 
-**Show and hide an existing node without recreating it**
+### `ConditionalElement.adopt(signals, options)`
 
 ```html
 <input id="draft" value="Keep this draft" />
@@ -480,7 +539,7 @@ new Element("section", {}, [message]).render(document.body);
 ```js
 const visible = $signal(false);
 const input = document.querySelector("#draft");
-const conditional = new ConditionalElement(visible, (value) => value, {
+const conditional = ConditionalElement.adopt(visible, {
   node: input,
 }).render();
 
@@ -489,7 +548,7 @@ visible.value = false; // Detach it; retain it for the next toggle.
 ```
 
 - `node` accepts an existing element, text, or comment node, or an `Element`
-  wrapping one, or a managed `Fragment`. With this option, the callback **must return a boolean**.
+  wrapping one, or a managed `Fragment`. Select it with a boolean signal or `when`.
 - To attach props or bindings once, pass `node: new Element(input, props)`.
   Already rendered wrappers are also accepted without rendering them again.
 - `parent` is required for a detached node. `before` works as in list adoption;
@@ -503,8 +562,23 @@ visible.value = false; // Detach it; retain it for the next toggle.
   For an empty or detached fragment, supply `parent`. Explicit `$descendants`
   bindings also remain active while hidden.
 
+Without `when`, `ConditionalElement.adopt` requires a single boolean signal.
+For another value type or an array of signals, supply `when(values)` returning
+a boolean. A single signal passes its value; an array passes current values in
+dependency order:
+
+```js
+const ready = $signal(true);
+const permitted = $signal(false);
+const panel = document.querySelector("#panel");
+const gated = ConditionalElement.adopt([ready, permitted], {
+  node: panel,
+  when: ([isReady, allowed]) => isReady && allowed,
+}).render();
+```
+
 Do not append `conditional.element` again after adopting an attached node.
-Without `node`, the callback retains its usual renderable-or-null behavior.
+Use `new ConditionalElement(signals, callback)` for branches created by a callback.
 
 ### Controller rendering and cleanup
 
@@ -542,7 +616,7 @@ renderable-or-null conditionals keep their replacement behavior.
 const editing = $signal(true);
 const editor = document.querySelector("#editor");
 const preview = document.querySelector("#preview");
-const view = new ConditionalElement(editing, (value) => value, {
+const view = ConditionalElement.adopt(editing, {
   node: editor,
   fallback: preview,
 }).render();
@@ -570,3 +644,12 @@ after the first queued update. Unrelated siblings are retained; original branch
 positions are not restored. Do not append the controller's `.element` again.
 
 `destroy()` releases both branches, including the hidden one, and their bindings.
+
+## Public entry points and types
+
+Import these classes and signal factories from `minibum/core`, or use the
+minified build at `minibum/core.min`. Both export `Element`, `Fragment`,
+`ListElement`, `ConditionalElement`, `$signal`, and `$computed`.
+TypeScript declarations are included. Public type exports include `Signal`,
+`ElementProps`, `FragmentProps`, `ListOptions`, `ListAdoptionOptions`,
+`ConditionalOptions`, `ConditionalAdoptionOptions`, and `SignalValues`.

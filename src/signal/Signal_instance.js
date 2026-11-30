@@ -23,7 +23,11 @@ export default class Signal {
 
   /** @internal Recognize MiniBum signals across independently built entrypoints. */
   static isSignal(value) {
-    return value != null && value[signalBrand] === true && typeof value.bind === "function";
+    return (
+      value != null &&
+      value[signalBrand] === true &&
+      typeof value.bind === "function"
+    );
   }
 
   /**
@@ -57,7 +61,8 @@ export default class Signal {
    * @returns {T}
    */
   get value() {
-    if (this.#compute && !this.#upstream.length) this.#currentValue = this.#compute();
+    if (this.#compute && !this.#upstream.length)
+      this.#currentValue = this.#compute();
     return this.#currentValue;
   }
 
@@ -70,8 +75,10 @@ export default class Signal {
     if (!this.#observers.has(callback)) {
       if (!this.#observers.size && this.#compute) {
         this.#currentValue = this.#compute();
-        this.#upstream = this.#dependencies.map(dep =>
-          dep.bind(() => { this.value = this.#compute(); })
+        this.#upstream = this.#dependencies.map((dep) =>
+          dep.bind(() => {
+            this.value = this.#compute();
+          }),
         );
       }
       this.#observers.add(callback);
@@ -79,7 +86,7 @@ export default class Signal {
       return () => {
         this.#observers.delete(callback);
         if (!this.#observers.size) {
-          this.#upstream.forEach(stop => stop());
+          this.#upstream.forEach((stop) => stop());
           this.#upstream = [];
         }
       };
@@ -126,8 +133,6 @@ export default class Signal {
     Signal.#scheduled = false;
   }
 }
-
-
 
 /** @template T @param {T | (() => T)} initialValue @returns {Signal<T>} */
 export function $signal(initialValue) {

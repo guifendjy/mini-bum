@@ -53,7 +53,7 @@ in the page:
 
 ```js
 const visible = $signal(true);
-const details = E.cond(visible, show => show, {
+const details = E.cond.adopt(visible, {
   node: document.querySelector("#details"),
 }).render();
 
@@ -63,7 +63,8 @@ visible.value = true;  // Reinsert that same node.
 ```
 
 Lists can adopt existing rows and reuse them as data changes or moves, using
-stable keys. Existing two-argument list and conditional calls still work.
+stable keys through `E.list.adopt(items, options)`. Use `E.list` and `E.cond`
+for content created by callbacks, and their `.adopt` factories for existing DOM.
 See the [wrapper guide](./docs/wrapper/README.md) for practical examples and the
 [core guide](./docs/core/README.md) for constructor options, key selection,
 rendering, and cleanup.
@@ -89,7 +90,7 @@ const profile = E.$("#profile", {
 ```
 
 For adopted list rows, share the same `$descendants` props factory between
-`adopt(node, item)` and the regular row callback. Adoption binds existing nodes
+`adopt(node, item)` and `render(item, index)`. Adoption binds existing nodes
 once; later changed-row patches refresh their props, handlers, and subscriptions.
 Explicit `groups`/`groupKey`/`adoptGroup` options provide the same ownership for
 multiple siblings per item. See the [wrapper walkthrough](./docs/wrapper/README.md#bind-inside-adopted-rows)
@@ -98,7 +99,7 @@ initial input values, retained hiding, and cleanup rules.
 
 ### Retained conditional fallback
 
-Use `E.cond(visible, value => value, { node: primary, fallback: alternate })`
+Use `E.cond.adopt(visible, { node: primary, fallback: alternate })`
 to alternate two existing nodes or managed fragments at one anchor. Both retain
 state and active bindings while hidden; `destroy()` cleans up both. `fallback`
 requires `node`. See the [wrapper guide](./docs/wrapper/README.md#retain-a-fallback-branch)

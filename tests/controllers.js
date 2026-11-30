@@ -390,5 +390,70 @@ await test('style bindings preserve zero and clear camelCase, CSS names and cust
   owner.destroy();
 });
 
+await test('explicit factories reuse controllers and preserve adoption behavior', async host => {
+  assert(E.list === E.list && E.cond === E.cond, 'factory identities unstable');
+  for (const factory of [ListElement.adopt, E.list.adopt]) {
+    const node = document.createElement('p'); node.dataset.id = 'a'; host.append(node);
+    const items = $signal([{id:'a', label:'A'}]);
+    const list = factory(items, {
+      nodes: host.children, key: item=>item.id, nodeKey: node=>node.dataset.id,
+      adopt: (node,item)=>new Element(node,{textContent:item.label}),
+      render: item=>new Element('p',{textContent:item.label}),
+    });
+    assert(typeof list.destroy === 'function' && list.element === null, 'factory rendered eagerly');
+    list.render(); await flush();
+    items.value = [{id:'b',label:'B'},{id:'a',label:'AA'}]; await flush();
+    assert(host.lastChild === node && node.textContent === 'AA' && host.textContent === 'BAA', 'adoption reconciliation failed');
+    list.destroy(); assert(host.childNodes.length === 0, 'list cleanup failed');
+  }
+  for (const factory of [ConditionalElement.adopt, E.cond.adopt]) {
+    const node = document.createElement('input'); node.value = 'draft'; host.append(node);
+    const visible = $signal(false);
+    const cond = factory(visible,{node});
+    assert(typeof cond.destroy === 'function' && cond.element === null, 'conditional rendered eagerly');
+    cond.render(); await flush(); assert(node.parentNode === null, 'initial branch visible');
+    visible.value = true; await flush(); assert(node.parentNode === host && node.value === 'draft', 'retention failed');
+    cond.destroy();
+  }
+  const node = document.createElement('p'); host.append(node);
+  const a = $signal(1), b = $signal(2);
+  const cond = E.cond.adopt([a,b],{node,when:([a,b])=>a<b}).render();
+  await flush(); assert(node.parentNode === host, 'predicate failed');
+  a.value = 3; await flush(); assert(node.parentNode === null, 'predicate dependencies stale');
+  cond.destroy();
+  const before = host.innerHTML;
+  for (const create of [
+    ()=>E.list.adopt($signal([]),{nodes:[],key:x=>x}),
+    ()=>E.list.adopt($signal([]),{render:x=>new Element('p'),key:x=>x}),
+    ()=>E.cond.adopt($signal(1),{node}),
+    ()=>E.cond.adopt($signal(true),{}),
+  ]) {
+    let threw=false; try { create(); } catch { threw=true; }
+    assert(threw && host.innerHTML === before, 'invalid factory mutated DOM');
+  }
+});
+
+
+await test('explicit factories support fragment groups and retained fallback', async host => {
+  const first = document.createElement('b'), second = document.createElement('i');
+  first.dataset.id = 'a'; host.append(first,second);
+  const items = $signal([{id:'a',label:'A'}]);
+  const list = E.list.adopt(items,{
+    groups:[[first,second]],key:item=>item.id,groupKey:nodes=>nodes[0].dataset.id,
+    adoptGroup:(nodes,item)=>E.fragment({children:nodes,$descendants:{b:{textContent:item.label}}}),
+    render:item=>E.fragment(E.b({textContent:item.label}),E.i()),
+  }).render();
+  await flush(); items.value=[{id:'a',label:'AA'}]; await flush();
+  assert(first.parentNode===host && first.textContent==='AA' && first.nextSibling===second,'group patch lost identity');
+  list.destroy();
+  const primary=document.createElement('input'), alternate=document.createElement('input');
+  host.append(primary,alternate); const visible=$signal(false);
+  const cond=E.cond.adopt(visible,{node:primary,fallback:alternate}).render();
+  await flush(); assert(primary.parentNode===null && alternate.parentNode===host,'fallback not shown');
+  visible.value=true; await flush();
+  assert(primary.parentNode===host && alternate.parentNode===null,'fallback toggle failed');
+  cond.destroy(); assert(host.childNodes.length===0,'hidden branch cleanup failed');
+});
+
 results.textContent = `${lines.join('\n')}\n${lines.length - failures}/${lines.length} passed`;
 document.title = failures ? 'FAIL regression tests' : 'PASS regression tests';

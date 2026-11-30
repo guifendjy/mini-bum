@@ -1,7 +1,17 @@
-import { Element, Fragment, ConditionalElement, ListElement } from "../core/index.js";
+import {
+  Element,
+  Fragment,
+  ConditionalElement,
+  ListElement,
+} from "../core/index.js";
 
 /**@internal */
 export default function _init_() {
+  // NOTE: in next patch we can make 'adopt' not require to call '.render()' on the returned element, but for now we keep it as is to avoid breaking existing code.
+  const list = Object.assign(listRendering(), { adopt: ListElement.adopt });
+  const cond = Object.assign(conditional(), {
+    adopt: ConditionalElement.adopt,
+  });
   return new Proxy(
     {},
     {
@@ -10,11 +20,11 @@ export default function _init_() {
           return query();
         }
         if (tag === "cond") {
-          return conditional();
+          return cond;
         }
 
         if (tag === "list") {
-          return listRendering();
+          return list;
         }
         if (tag === "fragment") {
           return fragmentRendering();
@@ -97,7 +107,11 @@ function listRendering() {
 /**@internal */
 function fragmentRendering() {
   return function (...children) {
-    if (children.length === 1 && children[0] && Object.getPrototypeOf(children[0]) === Object.prototype) {
+    if (
+      children.length === 1 &&
+      children[0] &&
+      Object.getPrototypeOf(children[0]) === Object.prototype
+    ) {
       const { children: content = [], ...props } = children[0];
       return new Fragment(Array.isArray(content) ? content : [content], props);
     }

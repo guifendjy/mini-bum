@@ -36,11 +36,38 @@ import uniqid from "./utils/uniqId.js";
  */
 
 /**
+ * @template {Signal<any> | Signal<any>[]} S
+ * @typedef {ConditionalOptions & {
+ *   node: Node|Element|Fragment,
+ *   when?: (values: SignalValues<S>) => boolean
+ * }} ConditionalAdoptionOptions
+ */
+
+/**
  * ConditionalElement manages dynamic mounting/unmounting of views based on signal state.
  * @template {Signal<any> | Signal<any>[]} S - Signal input.
  * @template [R=any] - The type of Renderable returned by the condition function.
  */
 export default class ConditionalElement {
+  /**
+   * Retain existing branches; hiding detaches them without releasing bindings.
+   * Without when(), the source must be a single boolean signal.
+   * @template {Signal<any> | Signal<any>[]} S
+   * @param {S} signals
+   * @param {ConditionalAdoptionOptions<S>} options
+   * @returns {ConditionalElement<S>}
+   */
+  static adopt(signals, options) {
+    if (!options || options.node === undefined)
+      throw new TypeError("Conditional adoption requires node.");
+    const { when, ...legacyOptions } = options;
+    if (when !== undefined && typeof when !== "function")
+      throw new TypeError("Conditional adoption when must be a function.");
+    if (when === undefined && (Array.isArray(signals) || typeof signals?.value !== "boolean"))
+      throw new TypeError("Conditional adoption requires a boolean signal or when().");
+    return new ConditionalElement(signals, when || (value => value), legacyOptions);
+  }
+
   /** @type {S} */
   #signals;
   #options;

@@ -19,10 +19,42 @@ import { registerController } from "./utils/isNotElementInstance.js";
  * @property {Node|null} [before] Insert the anchor before this child of parent.
  */
 
+/**
+ * Explicit adoption options. Existing rows seed normal keyed reconciliation.
+ * @template T
+ * @typedef {ListOptions<T> & {
+ *   key: (item: T, index: number) => string|number,
+ *   render: (item: T, index: number) => Element
+ * } & (
+ *   { nodes: Iterable<Node>|ArrayLike<Node>, nodeKey: (node: Node, index: number) => string|number, groups?: never, groupKey?: never, adoptGroup?: never } |
+ *   { groups: Iterable<Iterable<Node>>, groupKey: (nodes: Node[], index: number) => string|number, nodes?: never, nodeKey?: never, adopt?: never }
+ * )} ListAdoptionOptions
+ */
+
 /** Reactive node or managed-fragment rows. Existing nodes are adopted once, then reconciled by key.
  * @template T
  */
 export default class ListElement {
+  /**
+   * Adopt existing rows, then create, patch, move, and remove rows normally.
+   * @template T
+   * @param {import("../signal/Signal_instance.js").default<T[]>} signal
+   * @param {ListAdoptionOptions<T>} options
+   * @returns {ListElement<T>}
+   */
+  static adopt(signal, options) {
+    if (!options || typeof options.key !== "function" || typeof options.render !== "function")
+      throw new TypeError("List adoption requires key() and render().");
+    const hasNodes = options.nodes !== undefined;
+    const hasGroups = options.groups !== undefined;
+    if (hasNodes === hasGroups)
+      throw new TypeError("List adoption requires exactly one of nodes or groups.");
+    if (hasNodes ? typeof options.nodeKey !== "function" : typeof options.groupKey !== "function")
+      throw new TypeError("List adoption requires nodeKey() or groupKey().");
+    const { render, ...legacyOptions } = options;
+    return new ListElement(signal, render, legacyOptions);
+  }
+
   #signal;
   #mapFn;
   #previousEntries = []; // keyed entries from the last successful reconciliation
