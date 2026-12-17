@@ -93,11 +93,42 @@ const stop = total.bind((value) => console.log("Total:", value));
 // Later: stop();
 ```
 
-Derived and computed calculations should be pure. They subscribe to their sources
-only while observed; reading an unobserved computed value recalculates it.
-Writing a derived signal does not update its source. `bind(callback)` invokes
-its callback immediately and returns an unsubscribe function. Later notifications
-are batched in microtasks; assign new arrays/objects instead of mutating in place.
+### Synchronous reads and batched delivery (2.3.1)
+
+A write marks dependent calculations stale immediately. Reading `.value`
+refreshes the stale dependencies needed for that result, including chains
+where a calculation reads both a source and its derivation.
+
+```js
+import { $signal, $computed } from "minibum/core";
+
+const quantity = $signal(1);
+const subtotal = quantity.derived(n => n * 10);
+const total = $computed((n, price) => price + n * 2, [quantity, subtotal]);
+const seen = [];
+const stop = total.bind(value => seen.push(value)); // [12]
+
+quantity.value = 2;
+console.log(total.value); // 24
+quantity.value = 3;
+console.log(total.value); // 36
+console.log(seen.slice()); // [12]
+await Promise.resolve(); // Allow the scheduled notification to run.
+console.log(seen.slice()); // [12, 36]
+stop();
+```
+
+The wait above demonstrates subscriber delivery. Both reads of `total.value`
+are synchronous. The initial `bind` callback runs immediately. Later
+notifications and DOM changes are batched. A read before delivery preserves
+the pending notification.
+
+Keep calculations pure. Observed signals cache results and release upstream
+subscriptions when the last subscriber leaves. Unobserved computations
+recalculate when read. Assign new arrays and objects instead of mutating
+them in place. Writing a derived signal does not update its source.
+Use matching versions of the core, wrapper and minified entry points.
+Older bundles lack the synchronous invalidation hook.
 
 ### `new Element(type, attributes?, children?)`
 

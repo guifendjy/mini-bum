@@ -1,4 +1,4 @@
-# 🁬 MiniBum JS - @2-0
+# MiniBum JS
 
 **MiniBum** is a lightweight, signal-based DOM micro-library designed for rapid UI prototyping, and exploration of reactive state management. It consists of two parts:
 
@@ -29,20 +29,29 @@ npm install minibum
 
 ## Reading signals after a write
 
+**Starting with 2.3.1**, reading `.value` immediately after an assignment
+gives you the current result of `.derived()` and `$computed()`, even when
+a DOM element already subscribes to the result. In 2.3.0 that read could
+return the previous value until the next microtask.
+
 ```js
 import { $signal, $computed } from "minibum";
 
 const count = $signal(0);
 const twice = count.derived(n => n * 2);
 const sum = $computed((a, b) => a + b, [count, twice]);
-const stop = sum.bind(console.log); // initial 0
+const stop = sum.bind(value => console.log("subscriber", value)); // subscriber 0
 count.value = 5;
 console.log(twice.value, sum.value); // 10, 15 immediately
-count.value = 6; // the subscriber receives 18 in the microtask
+count.value = 6;
+console.log(sum.value); // 18 immediately
+// After this synchronous code finishes, the subscriber logs 18 once.
+// Call stop() when you no longer need the subscription.
 ```
 
-Reading a derivation refreshes stale dependencies synchronously. Bound
-computations reuse their cached value until a dependency changes. Keep
+You can remove a `queueMicrotask` used solely to read a computed value
+in an event handler or `onMount`. Reading the signal does not flush the DOM.
+Bound computations reuse their cached value until a dependency changes. Keep
 computation functions pure. Binding still delivers the initial value
 immediately. Subsequent notifications and DOM writes remain batched.
 Call the returned cleanup function when the subscription is no longer needed.
@@ -50,7 +59,7 @@ Use matching runtime versions across entry points for synchronous invalidation.
 
 ## Highlights
 
-- ⚡ Tiny, dependency-free
+- ⚡ Small browser runtime
 - 🪡 Fine-grained reactivity—control
 - 📆 Built-in signals, subscriptions and directives
 - 🧹 Dynamic DOM generation
@@ -128,14 +137,14 @@ for placement and lifecycle details.
 
 ## Development checks
 
-Run `npm test` for diff regressions, `npm run build` to build bundles and public
+Run `npm test` for signal and diff regressions, `npm run build` to build bundles and public
 declarations, and `npm run test:types` to check a TypeScript consumer.
 After building, `npm run test:package` checks an extracted npm package under
 NodeNext and Bundler resolution, including all four public entry points.
 Declarations ship as `core.d.ts` and `wrapper.d.ts`; intermediate helper
 declarations are generated in a temporary directory and removed after the build.
 For native DOM regressions, run `python3 tests/serve.py` and open
-`http://127.0.0.1:8766/tests/controllers.html`. The page reports each test result.
+`http://127.0.0.1:8766/tests/controllers.html`. Repeat with `?bundles` to check the built entry points.
 
 ## Contributing
 

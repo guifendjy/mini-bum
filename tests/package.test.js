@@ -19,6 +19,9 @@ test('packed package exposes complete public types and all runtime entry points'
       'dist/core.d.ts', 'dist/wrapper.d.ts',
     ]);
     assert.ok(!files.some(file => file.startsWith('dist/types/')));
+    for (const guide of ['docs/core/README.md', 'docs/wrapper/README.md']) {
+      assert.ok(files.includes(guide), 'Missing linked guide: ' + guide);
+    }
     const installed = path.join(temporary, 'node_modules/minibum');
     fs.mkdirSync(installed, {recursive: true});
     execFileSync('tar', ['-xzf', path.join(temporary, pack.filename), '--strip-components=1', '-C', installed]);
@@ -31,7 +34,22 @@ test('packed package exposes complete public types and all runtime entry points'
         assert.ok(fs.existsSync(path.join(installed, target)), `${target} must be packaged`);
       }
       const specifier = subpath === '.' ? pkg.name : pkg.name + subpath.slice(1);
-      execFileSync(process.execPath, ['--input-type=module', '-e', `import.meta.resolve(${JSON.stringify(specifier)})`], {cwd: temporary});
+      execFileSync(process.execPath, ['--input-type=module', '-e', `
+        import assert from 'node:assert/strict';
+        import { $signal, $computed } from ${JSON.stringify(specifier)};
+        const count = $signal(0);
+        const twice = count.derived(n => n * 2);
+        const total = $computed((a, b) => a + b, [count, twice]);
+        const seen = [];
+        const stop = total.bind(value => seen.push(value));
+        count.value = 5;
+        assert.deepEqual([count.value, twice.value, total.value], [5, 10, 15]);
+        count.value = 6;
+        assert.deepEqual(seen, [0]);
+        await Promise.resolve();
+        assert.deepEqual(seen, [0, 18]);
+        stop();
+      `], {cwd: temporary});
     }
     // Declaration emit also catches inferred public types that cannot be named (TS2742).
     for (const resolution of ['NodeNext', 'Bundler']) {

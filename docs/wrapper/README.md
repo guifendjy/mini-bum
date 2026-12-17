@@ -4,7 +4,6 @@ High-level syntax sugar wrapper for MiniBum Core. Great for quick prototyping an
 
 > MIT licensed.
 
-
 ## Elements, controllers, and adoption
 
 An element owns a DOM node and binds its props, events, and signals. List and
@@ -60,28 +59,54 @@ App.render(document.body); // returns the App instance.
 
 ## Signals and subscriptions
 
-`$signal(initialValue)` creates a reactive value; a function initial value is
-called once to initialize it. Read or assign `.value`. Assign new arrays and
-objects when their contents change. Notifications are batched in microtasks.
+Use `$signal(initialValue)` for writable state. A function initial value runs
+once to initialize the signal. Assign new arrays or objects when their
+contents change. Use `derived(fn)` to calculate from one source and
+`$computed(fn, dependencies)` for multiple sources. The function receives
+the dependency values as separate arguments in array order.
+
+### Reading values in a handler
+
+From 2.3.1 onward, a signal read sees writes made earlier in the same
+handler. This also works in `onMount` when restoring state from storage.
 
 ```js
-const count = $signal(0);
-const doubled = count.derived(value => value * 2);
-const suffix = $signal("clicks");
-const label = $computed((value, unit) => value + " " + unit, [count, suffix]);
-E.p(label).render(document.body);
-count.value++;
+import E, { $signal, $computed } from "minibum";
 
-const stop = count.bind(value => console.log(value));
-stop(); // Release this manual subscription when finished.
+const count = $signal(0);
+const twice = count.derived(n => n * 2);
+const total = $computed((n, doubled) => n + doubled, [count, twice]);
+
+E.output({ textContent: total }).render(document.body);
+E.button({
+  textContent: "Restore count",
+  onclick() {
+    count.value = 5;
+    console.log(count.value, twice.value, total.value); // 5, 10, 15
+    count.value = 6;
+    console.log(total.value); // 18
+  },
+}).render(document.body);
 ```
 
-`derived(fn)` returns a signal based on one source. `$computed(fn, dependencies)`
-passes current dependency values as separate arguments. Keep calculations pure:
-derived/computed signals observe their sources only while subscribed, and reading
-an unobserved value recalculates it. Use `bind(fn)` for ongoing side effects;
-it calls `fn` immediately and returns an unsubscribe function. Writing a derived
-value does not update its source.
+On the first click, the output still displays 0 inside the handler. The
+batched DOM update displays 18 without rendering the intermediate 15.
+Use `.value` to make decisions immediately. Reading the DOM at that point
+can still give you the previous text.
+
+### Subscriptions and cleanup
+
+`bind(fn)` calls `fn` immediately with the current value. Later notifications
+are batched in a microtask. Keep the returned function for cleanup.
+
+```js
+const stop = total.bind(value => console.log("Total", value));
+// Later, when the subscription is no longer needed, call stop().
+```
+
+Keep calculations pure. A subscribed calculation refreshes when read after
+an input changes or when the batch delivers its update. Without subscribers,
+it recalculates on read. Writing to a derived signal does not update its source.
 
 Pass a signal itself into props or children for live updates. Passing `.value`
 captures the value at that moment. Element bindings release their subscriptions
@@ -128,8 +153,8 @@ const color = $signal("navy");
 const button = E.button({
   class: { $static: "button rounded", active },
   style: { color, opacity: 1, "--accent": color },
-  "aria-pressed": active.derived(value => String(value)),
-  onclick: () => active.value = !active.value,
+  "aria-pressed": active.derived((value) => String(value)),
+  onclick: () => (active.value = !active.value),
   children: "Toggle",
 }).render(document.body);
 ```
@@ -139,14 +164,14 @@ preserved. Use a signal's `derived` method for values computed from state.
 
 ### Directives and lifecycle
 
-| Prop | Behavior |
-| --- | --- |
-| `$ref` | Writes the DOM node into a signal; clears it on cleanup. |
-| `$bind` | Two-way binding for inputs, textareas, and selects. |
-| `$bindGroup` | Radio group selection uses a primitive signal; checkbox groups use an array signal. |
-| `$descendants` | Applies props to explicitly selected nodes within the owner. |
-| `onMount` | Called when the registered element is observed as visible; may return cleanup. |
-| `replayOnVisible` | Replays mount/cleanup as visibility changes; defaults to false. |
+| Prop              | Behavior                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------- |
+| `$ref`            | Writes the DOM node into a signal; clears it on cleanup.                            |
+| `$bind`           | Two-way binding for inputs, textareas, and selects.                                 |
+| `$bindGroup`      | Radio group selection uses a primitive signal; checkbox groups use an array signal. |
+| `$descendants`    | Applies props to explicitly selected nodes within the owner.                        |
+| `onMount`         | Called when the registered element is observed as visible; may return cleanup.      |
+| `replayOnVisible` | Replays mount/cleanup as visibility changes; defaults to false.                     |
 
 ```js
 const name = $signal("");
@@ -251,14 +276,16 @@ const items = $signal([
 ]);
 const rowProps = (item) => ({ textContent: item.name });
 
-const list = E.list.adopt(items, {
-  render: (item) => E.li(rowProps(item)),
-  key: (item) => item.id,
-  nodes: parent.querySelectorAll("li[data-id]"),
-  nodeKey: (node) => Number(node.getAttribute("data-id")),
-  adopt: (node, item) => E.$(node, rowProps(item)),
-  parent,
-}).render();
+const list = E.list
+  .adopt(items, {
+    render: (item) => E.li(rowProps(item)),
+    key: (item) => item.id,
+    nodes: parent.querySelectorAll("li[data-id]"),
+    nodeKey: (node) => Number(node.getAttribute("data-id")),
+    adopt: (node, item) => E.$(node, rowProps(item)),
+    parent,
+  })
+  .render();
 
 items.value = [
   { id: 1, name: "Ripe pear" },
@@ -309,16 +336,19 @@ const rowProps = (item) => ({
     button: { onclick: () => (selected.value = item.id) },
   },
 });
-const list = E.list.adopt(items, {
-  render: (item) => E.li({
-    ...rowProps(item),
-    children: [E.span({ class: "name" }), E.button("Open")],
-  }),
-  key: (item) => item.id,
-  nodes: parent.querySelectorAll("li[data-id]"),
-  nodeKey: (node) => node.getAttribute("data-id"),
-  adopt: (node, item) => E.$(node, rowProps(item)),
-}).render();
+const list = E.list
+  .adopt(items, {
+    render: (item) =>
+      E.li({
+        ...rowProps(item),
+        children: [E.span({ class: "name" }), E.button("Open")],
+      }),
+    key: (item) => item.id,
+    nodes: parent.querySelectorAll("li[data-id]"),
+    nodeKey: (node) => node.getAttribute("data-id"),
+    adopt: (node, item) => E.$(node, rowProps(item)),
+  })
+  .render();
 
 items.value = [{ id: "a", name: "Ada Lovelace" }];
 ```
@@ -389,18 +419,21 @@ const groups = Array.from(parent.querySelectorAll("dt[data-id]"), (dt) => [
   dt,
   dt.nextSibling,
 ]);
-const list = E.list.adopt(items, {
-  render: (item) => E.fragment({
-    children: [E.dt(), E.dd()],
-    ...props(item),
-  }),
-  key: (item) => item.id,
-  groups,
-  groupKey: (nodes) => nodes[0].getAttribute("data-id"),
-  adoptGroup: (nodes, item) =>
-    E.fragment({ children: nodes, ...props(item) }),
-  parent,
-}).render();
+const list = E.list
+  .adopt(items, {
+    render: (item) =>
+      E.fragment({
+        children: [E.dt(), E.dd()],
+        ...props(item),
+      }),
+    key: (item) => item.id,
+    groups,
+    groupKey: (nodes) => nodes[0].getAttribute("data-id"),
+    adoptGroup: (nodes, item) =>
+      E.fragment({ children: nodes, ...props(item) }),
+    parent,
+  })
+  .render();
 ```
 
 Use `groups` instead of `nodes`, with `groupKey` instead of `nodeKey`, and
@@ -434,9 +467,11 @@ For an existing `<input id="draft" value="Keep this draft">`, use
 
 ```js
 const visible = $signal(false);
-const conditional = E.cond.adopt(visible, {
-  node: document.querySelector("#draft"),
-}).render();
+const conditional = E.cond
+  .adopt(visible, {
+    node: document.querySelector("#draft"),
+  })
+  .render();
 
 visible.value = true; // Reinsert the same node.
 visible.value = false; // Detach it without destroying its wrapper.
@@ -451,10 +486,12 @@ dependency order:
 const ready = $signal(true);
 const permitted = $signal(false);
 const panel = document.querySelector("#panel");
-const gated = E.cond.adopt([ready, permitted], {
-  node: panel,
-  when: ([isReady, allowed]) => isReady && allowed,
-}).render();
+const gated = E.cond
+  .adopt([ready, permitted], {
+    node: panel,
+    when: ([isReady, allowed]) => isReady && allowed,
+  })
+  .render();
 ```
 
 Use `node: E.$("#draft", props)` to configure an existing node first. Its bindings
@@ -464,7 +501,6 @@ subsequent changes are applied through queued updates.
 
 An array of signals passes an array of values to the callback:
 `E.cond([ready, permitted], ([isReady, allowed]) => ...)`.
-
 
 ### Controller rendering and cleanup
 
@@ -502,10 +538,12 @@ renderable-or-null conditionals keep their replacement behavior.
 const editing = $signal(true);
 const editor = document.querySelector("#editor");
 const preview = document.querySelector("#preview");
-const view = E.cond.adopt(editing, {
-  node: editor,
-  fallback: preview,
-}).render();
+const view = E.cond
+  .adopt(editing, {
+    node: editor,
+    fallback: preview,
+  })
+  .render();
 
 editing.value = false; // Retain editor off-page; restore preview at the anchor.
 editing.value = true; // Restore the same editor, including its input state.
