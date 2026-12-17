@@ -1,6 +1,6 @@
 const bundled = new URLSearchParams(location.search).has('bundles');
 const { Element, Fragment, ListElement, ConditionalElement, $signal } = await import(bundled ? '../dist/minibum.core.js' : '../src/core/index.js');
-const { default: E, $signal: wrapperSignal } = await import(bundled ? '../dist/minibum.wrapper.js' : '../src/wrapper/index.js');
+const { default: E, $signal: wrapperSignal, $computed } = await import(bundled ? '../dist/minibum.wrapper.js' : '../src/wrapper/index.js');
 
 const results = document.querySelector('#results');
 const lines = [];
@@ -453,6 +453,27 @@ await test('explicit factories support fragment groups and retained fallback', a
   visible.value=true; await flush();
   assert(primary.parentNode===host && alternate.parentNode===null,'fallback toggle failed');
   cond.destroy(); assert(host.childNodes.length===0,'hidden branch cleanup failed');
+});
+
+await test('synchronous reads across bundles and one DOM update per batch', async host => {
+  const source = $signal(0);
+  const twice = source.derived(n => n * 2);
+  const total = $computed((a,b) => a + b, [source, twice]);
+  const output = E.output({textContent: total});
+  output.render(host);
+  await flush();
+  const observer = new MutationObserver(() => {});
+  observer.observe(host, {subtree:true, childList:true, characterData:true});
+  source.value = 5;
+  assert(total.value === 15 && twice.value === 10, 'stale read');
+  source.value = 6;
+  assert(total.value === 18, "second read stale");
+  assert(host.textContent === "0", "synchronous DOM write: " + host.textContent);
+  await Promise.resolve();
+  assert(host.textContent === '18', 'wrong final DOM');
+  assert(observer.takeRecords().length === 1, 'expected a single DOM write');
+  observer.disconnect();
+  output.destroy();
 });
 
 results.textContent = `${lines.join('\n')}\n${lines.length - failures}/${lines.length} passed`;

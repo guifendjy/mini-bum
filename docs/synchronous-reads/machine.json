@@ -1,0 +1,9 @@
+{
+  "cpu": "Apple A18 Pro",
+  "logicalCPUs": 6,
+  "memory": 8589934592,
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t26.6.2\nBuildVersion:\t\t25G83\n",
+  "latency": 0,
+  "node": "v24.18.0",
+  "chrome": "159.0.8154.59"
+}

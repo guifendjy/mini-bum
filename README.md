@@ -27,6 +27,27 @@ While MiniBum isn't meant to replace full-featured frameworks, it serves as a mi
 npm install minibum
 ```
 
+## Reading signals after a write
+
+```js
+import { $signal, $computed } from "minibum";
+
+const count = $signal(0);
+const twice = count.derived(n => n * 2);
+const sum = $computed((a, b) => a + b, [count, twice]);
+const stop = sum.bind(console.log); // initial 0
+count.value = 5;
+console.log(twice.value, sum.value); // 10, 15 immediately
+count.value = 6; // the subscriber receives 18 in the microtask
+```
+
+Reading a derivation refreshes stale dependencies synchronously. Bound
+computations reuse their cached value until a dependency changes. Keep
+computation functions pure. Binding still delivers the initial value
+immediately. Subsequent notifications and DOM writes remain batched.
+Call the returned cleanup function when the subscription is no longer needed.
+Use matching runtime versions across entry points for synchronous invalidation.
+
 ## Highlights
 
 - ⚡ Tiny, dependency-free

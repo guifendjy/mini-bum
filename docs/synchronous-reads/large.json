@@ -1,0 +1,14 @@
+{
+  "initialRows": 1000,
+  "finalRows": 1001,
+  "envelopeVersion": 2,
+  "responseBytes": 234027,
+  "earlyClicks": 2,
+  "derivedValue": 4,
+  "mutations": 1,
+  "refreshes": 1,
+  "initialFetches": 0,
+  "firstRowPreserved": true,
+  "historyRestored": true,
+  "pageErrors": []
+}

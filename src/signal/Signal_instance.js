@@ -1,4 +1,6 @@
 import shallowEqual from "../core/utils/shallowEqual.js";
+// Bundled entry points can supply dependencies from different Signal classes.
+const invalidate = Symbol.for("minibum.signal.invalidate");
 const signalBrand = Symbol.for("minibum.signal");
 
 /**
@@ -18,6 +20,7 @@ export default class Signal {
   #observers = new Set();
   #currentValue;
   #compute = null;
+  #dirty = false;
   #dependencies = [];
   #upstream = [];
 
@@ -46,6 +49,7 @@ export default class Signal {
   set value(newVal) {
     if (shallowEqual(this.#currentValue, newVal)) return;
     this.#currentValue = newVal;
+    this.#invalidateDependents();
 
     Signal.#queue.add(this);
     if (!Signal.#scheduled) {
@@ -56,6 +60,27 @@ export default class Signal {
     }
   }
 
+  // Only internal dependency callbacks participate in invalidation. User
+  // callbacks, including DOM bindings, still run in the notification queue.
+  #invalidateDependents() {
+    for (const observer of this.#observers) observer[invalidate]?.();
+  }
+
+  /** @internal Mark a subscribed computation stale once per write batch. */
+  [invalidate]() {
+    if (this.#dirty) return;
+    this.#dirty = true;
+    this.#invalidateDependents();
+  }
+
+  #refresh() {
+    if (!this.#dirty) return;
+    const next = this.#compute();
+    this.#dirty = false;
+    // Use the setter so a read before the flush cannot swallow a notification.
+    this.value = next;
+  }
+
   /**
    * Get the current value.
    * @returns {T}
@@ -63,6 +88,7 @@ export default class Signal {
   get value() {
     if (this.#compute && !this.#upstream.length)
       this.#currentValue = this.#compute();
+    else if (this.#dirty) this.#refresh();
     return this.#currentValue;
   }
 
@@ -75,10 +101,14 @@ export default class Signal {
     if (!this.#observers.has(callback)) {
       if (!this.#observers.size && this.#compute) {
         this.#currentValue = this.#compute();
-        this.#upstream = this.#dependencies.map((dep) =>
-          dep.bind(() => {
-            this.value = this.#compute();
-          }),
+        this.#dirty = false;
+        const refresh = () => this.#refresh();
+        refresh[invalidate] = () => this[invalidate]();
+        this.#upstream = [...new Set(this.#dependencies)].map(dep =>
+          typeof dep[invalidate] === "function"
+            ? dep.bind(refresh)
+            // Older bundles only notify via bind.
+            : dep.bind(() => { this.value = this.#compute(); }),
         );
       }
       this.#observers.add(callback);
