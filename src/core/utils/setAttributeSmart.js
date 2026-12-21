@@ -28,9 +28,17 @@ function nativeProperty(el, name) {
   if (el.localName?.includes("-")) return false;
   const own = Object.getOwnPropertyDescriptor(el, name);
   if (own?.set || own?.get) return false;
-  for (let proto = Object.getPrototypeOf(el); proto; proto = Object.getPrototypeOf(proto)) {
+  for (
+    let proto = Object.getPrototypeOf(el);
+    proto;
+    proto = Object.getPrototypeOf(proto)
+  ) {
     const descriptor = Object.getOwnPropertyDescriptor(proto, name);
-    if (descriptor) return !!descriptor.set && /\[native code\]/.test(Function.prototype.toString.call(descriptor.set));
+    if (descriptor)
+      return (
+        !!descriptor.set &&
+        /\[native code\]/.test(Function.prototype.toString.call(descriptor.set))
+      );
   }
   return false;
 }
@@ -39,20 +47,41 @@ function nativeProperty(el, name) {
 export function setProperty(el, name, value, state = new Map(), live = false) {
   // Reading rendered text can force layout; do not introduce that read merely
   // to avoid a setter. outerHTML replaces the owner itself, so it is unguarded.
-  if (name === "innerText" || name === "outerText" || name === "outerHTML" || !nativeProperty(el, name) || (value !== null && typeof value === "object") || typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+  if (
+    name === "innerText" ||
+    name === "outerText" ||
+    name === "outerHTML" ||
+    !nativeProperty(el, name) ||
+    (value !== null && typeof value === "object") ||
+    typeof value === "function" ||
+    typeof value === "symbol" ||
+    typeof value === "bigint"
+  ) {
     el[name] = value;
     return;
   }
   const current = el[name];
-  const normalized = typeof current === "boolean" ? Boolean(value)
-    : typeof current === "number" ? Number(value)
-    : typeof current === "string" ? (name === "value" && value == null ? "" : String(value))
-    : value;
+  const normalized =
+    typeof current === "boolean"
+      ? Boolean(value)
+      : typeof current === "number"
+        ? Number(value)
+        : typeof current === "string"
+          ? name === "value" && value == null
+            ? ""
+            : String(value)
+          : value;
   // A select's value hides both "no selection" and duplicate options.
   // Native assignment selects the first match and clears other selections.
   if (name === "value" && el.localName === "select") {
-    const index = Array.prototype.findIndex.call(el.options, option => option.value === normalized);
-    if (el.selectedIndex !== index || (el.multiple && el.selectedOptions.length > 1)) {
+    const index = Array.prototype.findIndex.call(
+      el.options,
+      (option) => option.value === normalized,
+    );
+    if (
+      el.selectedIndex !== index ||
+      (el.multiple && el.selectedOptions.length > 1)
+    ) {
       el.value = value;
     }
     return;
@@ -60,29 +89,53 @@ export function setProperty(el, name, value, state = new Map(), live = false) {
   const key = "property:" + name;
   const previous = state.get(key);
   const content = name === "textContent" || name === "innerHTML";
-  const sameShape = !content || (previous && previous.first === el.firstChild && previous.last === el.lastChild);
-  const attribute = name === "className" ? "class" : name === "htmlFor" ? "for" : name.toLowerCase();
+  const sameShape =
+    !content ||
+    (previous &&
+      previous.first === el.firstChild &&
+      previous.last === el.lastChild);
+  const attribute =
+    name === "className"
+      ? "class"
+      : name === "htmlFor"
+        ? "for"
+        : name.toLowerCase();
   const attributeValue = el.getAttribute?.(attribute);
-  const sameAttribute = live || !previous || previous.attributeValue === attributeValue;
+  const sameAttribute =
+    live || !previous || previous.attributeValue === attributeValue;
   // Always initialize ordinary props once (even title: "" creates an attribute).
   // Form directives compare live state even on their first application.
   // Reflected getters can hide distinct inputs (relative vs absolute href,
   // clamped numeric attributes). A new input still needs its native setter.
-  if ((live || (previous && Object.is(previous.normalized, normalized))) && sameShape && sameAttribute &&
-      (Object.is(current, normalized) ||
-       (content && previous && Object.is(previous.input, value) && Object.is(previous.output, current)))) return;
+  if (
+    (live || (previous && Object.is(previous.normalized, normalized))) &&
+    sameShape &&
+    sameAttribute &&
+    (Object.is(current, normalized) ||
+      (content &&
+        previous &&
+        Object.is(previous.input, value) &&
+        Object.is(previous.output, current)))
+  )
+    return;
   el[name] = value;
-  if (!live) state.set(key, {
-    input: value, normalized, output: el[name], attributeValue: el.getAttribute?.(attribute),
-    first: content ? el.firstChild : null, last: content ? el.lastChild : null,
-  });
+  if (!live)
+    state.set(key, {
+      input: value,
+      normalized,
+      output: el[name],
+      attributeValue: el.getAttribute?.(attribute),
+      first: content ? el.firstChild : null,
+      last: content ? el.lastChild : null,
+    });
 }
 
 function setAttribute(el, name, value, namespace) {
   const text = String(value);
   if (namespace) {
     const local = name.split(":").pop();
-    if (el.getAttributeNS(namespace, local) !== text) el.setAttributeNS(namespace, name, value);
+    if (el.getAttributeNS(namespace, local) !== text)
+      el.setAttributeNS(namespace, name, value);
   } else if (el.getAttribute(name) !== text) el.setAttribute(name, value);
 }
 
@@ -95,13 +148,20 @@ function removeAttr(el, name, state) {
   // assigning cssText (which would recreate an already-absent attribute).
   if (name === "style" && nativeProperty(el, "style")) {
     removeAttribute(el, name);
-    for (const key of state.keys()) if (key.startsWith("style:")) state.delete(key);
+    for (const key of state.keys())
+      if (key.startsWith("style:")) state.delete(key);
     return;
   }
   const prop = propMap[name] || name;
   if (name in el) {
     try {
-      setProperty(el, prop, typeof el[prop] === "boolean" ? false : "", state, prop !== "textContent" && prop !== "innerHTML");
+      setProperty(
+        el,
+        prop,
+        typeof el[prop] === "boolean" ? false : "",
+        state,
+        prop !== "textContent" && prop !== "innerHTML",
+      );
     } catch {}
   }
   removeAttribute(el, name);
@@ -167,12 +227,16 @@ function applyValue(el, name, value, state) {
 function setClasses(el, value, state) {
   if (typeof value === "object") {
     for (const [prop, val] of Object.entries(value)) {
-      const tokens = prop.split(" ").filter(Boolean).filter(token => el.classList.contains(token) !== Boolean(val));
+      const tokens = prop
+        .split(" ")
+        .filter(Boolean)
+        .filter((token) => el.classList.contains(token) !== Boolean(val));
       if (tokens.length) el.classList[val ? "add" : "remove"](...tokens);
     }
   } else {
     const text = sanitizeClassString(value);
-    if (el.namespaceURI === "http://www.w3.org/2000/svg") setAttribute(el, "class", text);
+    if (el.namespaceURI === "http://www.w3.org/2000/svg")
+      setAttribute(el, "class", text);
     else setProperty(el, "className", text, state);
   }
 }
@@ -180,14 +244,22 @@ function setClasses(el, value, state) {
 function setStyles(el, value, state) {
   if (typeof value === "object") {
     for (const [prop, val] of Object.entries(value)) {
-      if (prop === "cssText") { setStyles(el, val == null || val === false ? "" : String(val), state); continue; }
+      if (prop === "cssText") {
+        setStyles(el, val == null || val === false ? "" : String(val), state);
+        continue;
+      }
       const custom = prop.startsWith("--");
       const next = val == null || val === false ? "" : String(val);
-      const read = () => custom ? el.style.getPropertyValue(prop) : el.style[prop];
+      const read = () =>
+        custom ? el.style.getPropertyValue(prop) : el.style[prop];
       const key = "style:" + prop;
       const previous = state.get(key);
       const current = read();
-      if (current === next || (previous && previous.input === next && previous.output === current)) continue;
+      if (
+        current === next ||
+        (previous && previous.input === next && previous.output === current)
+      )
+        continue;
       if (custom) {
         if (next === "") el.style.removeProperty(prop);
         else el.style.setProperty(prop, next);
@@ -197,9 +269,17 @@ function setStyles(el, value, state) {
   } else {
     const next = sanitizeStyleString(value);
     const previous = state.get("style:cssText");
-    if (el.hasAttribute("style") && (el.style.cssText === next || (previous && previous.input === next && previous.output === el.style.cssText))) return;
+    if (
+      el.hasAttribute("style") &&
+      (el.style.cssText === next ||
+        (previous &&
+          previous.input === next &&
+          previous.output === el.style.cssText))
+    )
+      return;
     // Whole-style replacement supersedes all prior per-property observations.
-    for (const key of state.keys()) if (key.startsWith("style:")) state.delete(key);
+    for (const key of state.keys())
+      if (key.startsWith("style:")) state.delete(key);
     el.style.cssText = next;
     state.set("style:cssText", { input: next, output: el.style.cssText });
   }

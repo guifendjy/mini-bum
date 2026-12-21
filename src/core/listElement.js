@@ -43,13 +43,23 @@ export default class ListElement {
    * @returns {ListElement<T>}
    */
   static adopt(signal, options) {
-    if (!options || typeof options.key !== "function" || typeof options.render !== "function")
+    if (
+      !options ||
+      typeof options.key !== "function" ||
+      typeof options.render !== "function"
+    )
       throw new TypeError("List adoption requires key() and render().");
     const hasNodes = options.nodes !== undefined;
     const hasGroups = options.groups !== undefined;
     if (hasNodes === hasGroups)
-      throw new TypeError("List adoption requires exactly one of nodes or groups.");
-    if (hasNodes ? typeof options.nodeKey !== "function" : typeof options.groupKey !== "function")
+      throw new TypeError(
+        "List adoption requires exactly one of nodes or groups.",
+      );
+    if (
+      hasNodes
+        ? typeof options.nodeKey !== "function"
+        : typeof options.groupKey !== "function"
+    )
       throw new TypeError("List adoption requires nodeKey() or groupKey().");
     const { render, ...legacyOptions } = options;
     return new ListElement(signal, render, legacyOptions);
