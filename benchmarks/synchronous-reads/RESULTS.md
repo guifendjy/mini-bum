@@ -1,4 +1,6 @@
-# Synchronous reads after writes
+# Historical synchronous-read benchmark
+
+Recorded during MiniBum 2.3.1 preparation on December 17, 2026. Current usage is covered in the [core](../../docs/core/README.md) and [wrapper](../../docs/wrapper/README.md) guides.
 
 The subscribed sum of a count and its double returned 0 immediately after
 assigning 5 in the 2.3.0 baseline. A source observer also read 3 instead of
