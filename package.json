@@ -38,7 +38,7 @@
     "build": "rollup -c && npm run build:types",
     "build:watch": "rollup -c -w",
     "build:types": "node generate-types.js",
-    "test": "node --test tests/diffing.test.js tests/signals.test.js",
+    "test": "node --test tests/diffing.test.js tests/signals.test.js tests/dom-writes.test.js tests/lifecycle.test.js",
     "test:package": "node --test tests/package.test.js",
     "test:types": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext tests/public-api.ts"
   },

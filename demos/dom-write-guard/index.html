@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MiniBum · DOM write lab</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header><a class="brand" href="./">mini<span>bum</span><span class="lab">/ DOM write lab</span></a><span class="pill">LOCAL EXPERIMENT</span></header>
+    <section class="intro"><p class="eyebrow">LESS WORK. SAME RESULT.</p><h1>Same data.<br><span>Fewer DOM writes.</span></h1><p class="lede">Two profile cards listen to the same data. Compare the guard with MiniBum 2.3.1 using identical signal bindings.</p></section>
+    <section class="controls" aria-label="Change shared data">
+      <div><label for="name">Display name</label><input id="name" value="Ada Rivera" maxlength="60" autocomplete="off"></div>
+      <div><label for="role">Role</label><select id="role"><option value="Engineer">Engineer</option><option value="Designer">Designer</option></select></div>
+      <label class="switch"><input id="active" type="checkbox" checked> Available</label>
+      <div class="actions"><button id="noise" class="primary">Background update</button><button id="burst">100 updates</button><button id="convert">Switch ID type</button></div>
+      <p class="control-note">Background updates change only the revision. Switch ID type alternates between 42 and “42” so the binding fires while the displayed ID stays the same.</p>
+    </section>
+    <section class="comparison" aria-label="Compare DOM mutations">
+      <div class="panel guarded"><div class="panel-heading"><span class="tag">MINIBUM GUARDED</span><span class="version">E.$ adoption</span></div><div class="metric"><strong id="guard-count">0</strong><span>DOM mutations</span></div><div id="guard-root"><article class="profile"><div class="avatar" aria-hidden="true" data-id>42</div><div class="profile-copy"><h3 data-name>Ada Rivera</h3><p data-role>Engineer</p></div><span data-badge class="availability">Available</span><label class="profile-check"><input data-check type="checkbox" disabled> Available</label></article></div><p class="panel-note">Only changed DOM values are written.</p></div>
+      <div class="panel baseline"><div class="panel-heading"><span class="tag">MINIBUM 2.3.1</span><span class="version">E.$ adoption</span></div><div class="metric"><strong id="baseline-count">0</strong><span>DOM mutations</span></div><div id="baseline-root"><article class="profile"><div class="avatar" aria-hidden="true" data-id>42</div><div class="profile-copy"><h3 data-name>Ada Rivera</h3><p data-role>Engineer</p></div><span data-badge class="availability">Available</span><label class="profile-check"><input data-check type="checkbox" disabled> Available</label></article></div><p class="panel-note">The original release uses the same derived signals.</p></div>
+    </section>
+    <section class="activity"><div class="activity-heading"><h2>What just happened</h2><div><button id="checks">Run checks</button><button id="reset">Reset lab</button></div></div><div class="stats"><span>Source notifications <b id="notifications">0</b></span><span>Data revision <b id="revision">0</b></span><span>Last update <b id="last-update">Ready</b></span></div><p id="status" role="status" aria-live="polite">Try a background update. The guarded card should record zero mutations.</p><ol id="history" aria-label="Recent actions"></ol><div id="check-results" aria-live="polite"></div></section>
+    <footer><p>Counts come from MutationObserver on each profile card, after initial rendering. They include text, attribute, class, and style mutations; they do not count JavaScript callbacks, checked-property assignments, layout, or paint.</p><span><a href="./benchmark.html">Order dashboard benchmark</a> · <a href="./lifecycle-probe.html">onMount visibility probe</a></span></footer>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

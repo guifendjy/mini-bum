@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniBum · onMount visibility probe</title>
+<style>
+  body { margin: 0; font: 16px system-ui, sans-serif; background: #151e29; color: #e9eef5; }
+  header { position: fixed; top: 0; right: 0; left: 0; z-index: 1; background: #111922f0; padding: 12px 20px; }
+  button { font: inherit; padding: 6px 14px; }
+  pre { white-space: pre-wrap; margin: 8px 0; font-size: 13px; }
+  .spacer { height: 200vh; }
+  .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 0 auto; width: 90%; }
+  article { background: #344d60; padding: 16px; box-sizing: border-box; }
+  #normal article { height: 50vh; }
+  #tall article { height: 250vh; }
+</style>
+<header>
+  <button id="probe">Run visibility probe</button>
+  <pre id="output">Compare the original and updated onMount hooks while scrolling regular and oversized elements.</pre>
+</header>
+<div class="spacer"></div>
+<div class="pair" id="normal">
+  <article data-release>2.3.1 · Normal element</article>
+  <article data-current>Updated · Normal element</article>
+</div>
+<div class="spacer"></div>
+<div class="pair" id="tall">
+  <article data-release>2.3.1 · Tall element</article>
+  <article data-current>Updated · Tall element</article>
+</div>
+<div class="spacer"></div>
+<script type="module" src="./lifecycle-probe.js"></script>
+</html>

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Lifecycle viewport resize fixture</title>
+<style>
+  html, body { margin: 0; overflow: hidden; }
+  #target { position: fixed; top: -150px; left: 0; width: 100px; height: 300px; }
+</style>
+<div id="target">Resize target</div>
+<script type="module">
+  const bundled = new URLSearchParams(location.search).has("bundles");
+  const { default: E } = await import(bundled ? "../dist/minibum.wrapper.js" : "../src/wrapper/index.js");
+  document.body.dataset.mounts = "0";
+  const owner = E.$("#target", { onMount: () => { document.body.dataset.mounts = "1"; } });
+  window.addEventListener("pagehide", () => owner.destroy(), { once: true });
+</script>

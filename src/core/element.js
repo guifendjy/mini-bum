@@ -1,6 +1,6 @@
 import LIFE_CYCLE_REGISTRY from "./utils/LIFE_CYCLE_REGISTRY.js";
 import createNode from "./utils/createNode.js";
-import setAttr from "./utils/setAttributeSmart.js";
+import setAttr, { setProperty } from "./utils/setAttributeSmart.js";
 import tokenizeString from "./utils/tokenizeString.js";
 import { insertRange } from "./utils/range.js";
 import isNotElementInstance from "./utils/isNotElementInstance.js";
@@ -27,7 +27,8 @@ import Signal from "../signal/Signal_instance.js";
  * @property {SignalInterface<Node>} [$ref] - Receives the raw DOM node reference.
  * @property {SignalInterface<String>} [$bind] - Two-way data binding for input elements.
  * @property {SignalInterface<Array>} [$bindGroup] - Two-way binding for radio/checkbox groups.
- * @property {(el: HTMLElement) => void} [onMount] - Callback triggered when added to DOM.
+ * @property {(el: HTMLElement) => (() => void) | void} [onMount] - Runs when enough of the element is visible; may return cleanup.
+ * @property {boolean} [replayOnVisible] - Replays mount after leaving and reentering visibility.
  * * @property {string|ClassMap} [class] - Accepts a static string or a ClassMap object.
  * @property {string|ClassMap} [className] - Alias for class.
  * @property {string|StyleMap} [style] - Accepts a static CSS string or a StyleMap object.
@@ -69,6 +70,7 @@ import Signal from "../signal/Signal_instance.js";
  */
 export default class Element {
   #props = {};
+  #writeState = new Map();
   #listeners = [];
   #bindings = [];
   #unSubs = [];
@@ -203,6 +205,7 @@ export default class Element {
 
   /** @internal Release bindings without removing the adopted DOM node. */
   disposeBindings() {
+    this.#writeState.clear();
     this.#removeSubs();
     this.#removeListeners();
     this.#clearDirectives();
@@ -303,7 +306,7 @@ export default class Element {
   }
   #applyProps() {
     Object.entries(this.#props).forEach(([key, value]) => {
-      setAttr(this.element, key, value);
+      setAttr(this.element, key, value, this.#writeState);
     });
   }
   #appendChildren() {
@@ -365,7 +368,7 @@ export default class Element {
       if (attribute !== "sub") {
         // regular attr binding
         let unbindMethod = value.bind((value) => {
-          setAttr(this.element, attribute, value);
+          setAttr(this.element, attribute, value, this.#writeState);
         });
         this.#unSubs.push(unbindMethod);
       } else {
@@ -373,7 +376,7 @@ export default class Element {
         Object.entries(value).forEach(([subAttr, subBindings]) => {
           subBindings.forEach(([key, val]) => {
             let unbindMethod = val.bind((value) => {
-              setAttr(this.element, subAttr, { [key]: value }); // this only supports className and style for now since those are the only ones with sub attributes but it can be extended to support more in the future if needed (like data- or aria- attributes).
+              setAttr(this.element, subAttr, { [key]: value }, this.#writeState); // this only supports className and style for now since those are the only ones with sub attributes but it can be extended to support more in the future if needed (like data- or aria- attributes).
             });
             this.#unSubs.push(unbindMethod);
           });
@@ -513,9 +516,7 @@ export default class Element {
     const unsub = sig.bind((v) => {
       if (updating) return;
       updating = true;
-      if (el[prop] !== String(v)) {
-        el[prop] = valueType.convert(v);
-      }
+      setProperty(el, prop, valueType.convert(v), this.#writeState, true);
       updating = false;
     });
     this.#unSubs.push(unsub);
@@ -544,14 +545,14 @@ export default class Element {
 
       if (!isMultiple) {
         // ensure DOM receives string
-        el.value = value == null ? "" : String(value);
+        setProperty(el, "value", value == null ? "" : String(value), this.#writeState, true);
       } else {
         // value must be an array; if not, convert to empty array
         const arr = Array.isArray(value) ? value : [];
         const set = new Set(arr.map(String));
 
         for (const opt of el.options) {
-          opt.selected = set.has(opt.value);
+          setProperty(opt, "selected", set.has(opt.value), this.#writeState, true);
         }
       }
 
@@ -605,7 +606,7 @@ export default class Element {
       let unsub = sig.bind((v) => {
         if (updating) return;
         updating = true;
-        el.checked = radioType.convert(el.value) == v;
+        setProperty(el, "checked", radioType.convert(el.value) == v, this.#writeState, true);
         updating = false;
       });
 
@@ -637,9 +638,9 @@ export default class Element {
       const unsub = sig.bind((v) => {
         if (updating) return;
         updating = true;
-        el.checked = (v || []).some(
+        setProperty(el, "checked", (v || []).some(
           (item) => checkType.convert(el.value) == item,
-        );
+        ), this.#writeState, true);
         updating = false;
       });
 

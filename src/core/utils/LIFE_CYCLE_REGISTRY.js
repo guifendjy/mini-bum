@@ -1,121 +1,308 @@
 // @ts-ignore
 
-/**
- * this is an internal tool
- * @internal
- */
-let LIFE_CYCLE_REGISTRY = {
-  registry: new Map(),
-  /** @type {IntersectionObserver} */
-  intersectionObserver: null,
-  /** @type {MutationObserver} */
+const MOUNT_FRACTION = 0.8;
+const EXIT_DELAY = 100;
+// Intersection ratios are rounded by browser geometry implementations.
+const RATIO_TOLERANCE = 1e-7;
+
+function observerThreshold(threshold) {
+  return threshold * (1 - RATIO_TOLERANCE);
+}
+
+/** @internal Convert the desired visible area to an IntersectionObserver threshold. */
+export function mountThreshold(target, root) {
+  if (target.width <= 0 || target.height <= 0 || root.width <= 0 || root.height <= 0)
+    return null;
+  return MOUNT_FRACTION *
+    (Math.min(target.width, root.width) / target.width) *
+    (Math.min(target.height, root.height) / target.height);
+}
+
+function viewportSize() {
+  return {
+    width: document.documentElement.clientWidth,
+    height: document.documentElement.clientHeight,
+  };
+}
+
+function reportCallbackError(error) {
+  if (typeof reportError === "function") reportError(error);
+  else queueMicrotask(() => { throw error; });
+}
+
+function elementsIn(root) {
+  return root?.nodeType === 1 ? [root, ...root.querySelectorAll("*")] : [];
+}
+
+/** @internal One registration per DOM element, with pooled visibility observers. */
+const LIFE_CYCLE_REGISTRY = {
+  registry: new WeakMap(),
+  // Suspended conditional content remains weakly registered until restored
+  // or disposed. Only live/pending registrations need global observers.
+  active: new Set(),
+  groups: new Map(),
   mutationObserver: null,
-  /**
-   * @param {Object} o - Registration options
-   * @param {HTMLElement} o.element - Target element to observe
-   * @param {(el: HTMLElement) => (() => void) | void} o.onMount - Mount callback, can return cleanup function
-   * @param {boolean} [o.replayOnVisible=false] - If true, re-execute mount/unmount on visibility toggle. If false, execute once and only cleanup on DOM removal.
-   */
+  resizeObserver: null,
+  viewport: null,
+  hasSuspended: false,
 
-  register(o) {
-    const { element, onMount, replayOnVisible = false } = o;
+  register({ element, onMount, replayOnVisible = false }) {
     if (this.registry.has(element)) return;
-
-    this.initializeObservers();
-
     const record = {
       element,
       onMount,
-      onUnmount: null,
       replayOnVisible,
-      state: "IDLE", // MOUNTED | MOUNTING | UNMOUNTED | UNMOUNTING
+      cleanup: null,
+      mounted: false,
+      hasMounted: false,
+      suspended: false,
+      group: null,
+      observedAt: 0,
+      hasEntry: false,
+      intersecting: false,
       debounceTimer: null,
+      confirmExit: false,
     };
-
     this.registry.set(element, record);
-    this.intersectionObserver.observe(element);
+    this.activate(record);
+  },
+
+  activate(record) {
+    if (this.active.has(record)) return;
+    this.initializeObservers();
+    this.active.add(record);
+    record.suspended = false;
+    if (record.mounted && !record.replayOnVisible) return;
+    this.resizeObserver?.observe(record.element, { box: "border-box" });
+    // An initial observer entry supplies geometry without a synchronous
+    // target layout read during Element.render().
+    this.observe(record, null);
   },
 
   unregister(element) {
     const record = this.registry.get(element);
     if (!record) return;
-    clearTimeout(record.debounceTimer);
-    this.executeUnmount(record);
-    this.intersectionObserver.unobserve(element);
     this.registry.delete(element);
+    this.deactivate(record);
+    this.executeUnmount(record);
   },
 
-  handleIntersection(entries) {
-    entries.forEach((entry) => {
+  deactivate(record) {
+    this.stopVisibility(record);
+    this.active.delete(record);
+    if (!this.active.size) this.disconnectObservers();
+  },
+
+  cancelExit(record) {
+    clearTimeout(record.debounceTimer);
+    record.debounceTimer = null;
+    record.confirmExit = false;
+  },
+
+  stopVisibility(record) {
+    this.cancelExit(record);
+    this.unobserve(record);
+    if (record.element !== document.documentElement)
+      this.resizeObserver?.unobserve(record.element);
+  },
+
+  observe(record, threshold) {
+    if (record.group?.threshold === threshold) return;
+    this.unobserve(record);
+    let group = this.groups.get(threshold);
+    if (!group) {
+      group = { threshold, count: 0, observer: null };
+      group.observer = new IntersectionObserver(
+        entries => this.handleIntersection(group, entries),
+        { threshold: threshold === null ? [0] : [0, observerThreshold(threshold)] },
+      );
+      this.groups.set(threshold, group);
+    }
+    record.group = group;
+    record.observedAt = performance.now();
+    record.hasEntry = false;
+    group.count++;
+    group.observer.observe(record.element);
+  },
+
+  unobserve(record) {
+    const group = record.group;
+    if (!group) return;
+    record.group = null;
+    group.observer.unobserve(record.element);
+    if (--group.count === 0) {
+      group.observer.disconnect();
+      this.groups.delete(group.threshold);
+    }
+  },
+
+  refresh(record) {
+    if (!record.group || !record.hasEntry) return;
+    this.cancelExit(record);
+    // A zero-size target can report an intersection ratio of one. Force a
+    // fresh entry even when it is still using the discovery observer.
+    if (record.group.threshold === null) this.unobserve(record);
+    this.observe(record, null);
+  },
+
+  handleIntersection(group, entries) {
+    for (const entry of entries) {
       const record = this.registry.get(entry.target);
-      if (!record) return;
+      if (!record || record.group !== group || entry.time < record.observedAt) continue;
+      record.hasEntry = true;
+      const target = entry.boundingClientRect;
+      // The implicit observer root can report a larger top-level viewport
+      // inside an iframe. Its own document viewport also limits visibility.
+      const root = entry.rootBounds;
+      const viewport = this.viewport || viewportSize();
+      const threshold = mountThreshold(target, root ? {
+        width: Math.min(root.width, viewport.width),
+        height: Math.min(root.height, viewport.height),
+      } : viewport);
+      const hasArea = target.width > 0 && target.height > 0;
+      record.intersecting = record.element.isConnected && entry.isIntersecting && hasArea;
 
-      // Use isIntersecting for stability, or a lower threshold for "unmounting"
-      const isVisible = entry.isIntersecting && entry.intersectionRatio > 0.8;
-
-      if (isVisible && record.state !== "MOUNTED") {
-        this.executeMount(record);
-      } else if (
-        !isVisible &&
-        record.state === "MOUNTED" &&
-        record.replayOnVisible
-      ) {
-        // Add a micro-delay to ensure it's not a flicker from an animation frame
-        clearTimeout(record.debounceTimer);
-
-        record.debounceTimer = setTimeout(() => {
-          if (!entry.isIntersecting) this.executeUnmount(record);
-        }, 100);
+      if (record.intersecting) {
+        // Even partial reentry cancels pending cleanup.
+        this.cancelExit(record);
+        const visible = threshold !== null && entry.intersectionRatio >= observerThreshold(threshold) &&
+          entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0;
+        if (visible && !record.mounted) this.executeMount(record);
+      } else if (record.mounted && record.replayOnVisible) {
+        if (record.confirmExit) {
+          record.confirmExit = false;
+          this.executeUnmount(record);
+        } else this.scheduleExit(record);
       }
-    });
+
+      // Resizing may change the achievable intersection ratio. Reassign the
+      // observer to the exact new threshold if the hook still needs it.
+      if (record.group === group && group.threshold !== threshold)
+        this.observe(record, threshold);
+    }
+  },
+
+  scheduleExit(record) {
+    if (record.debounceTimer !== null) return;
+    record.debounceTimer = setTimeout(() => {
+      record.debounceTimer = null;
+      if (!record.intersecting && record.mounted && record.group) {
+        // Ask for a fresh native intersection entry before cleanup. A
+        // reentry just before the timer fired might not have been reported yet.
+        const threshold = record.group.threshold;
+        record.confirmExit = true;
+        this.unobserve(record);
+        this.observe(record, threshold);
+      }
+    }, EXIT_DELAY);
   },
 
   executeMount(record) {
-    record.state = "MOUNTING";
-    const cleanup = record.onMount(record.element);
-    if (typeof cleanup === "function") record.onUnmount = cleanup;
-    record.state = "MOUNTED";
-
-    if (!record.replayOnVisible) {
-      this.intersectionObserver.unobserve(record.element);
+    record.hasMounted = true;
+    record.mounted = true;
+    if (!record.replayOnVisible) this.stopVisibility(record);
+    try {
+      const cleanup = record.onMount(record.element);
+      if (typeof cleanup === "function") {
+        // A mount callback may synchronously dispose its owner.
+        if (record.mounted) record.cleanup = cleanup;
+        else cleanup();
+      }
+    } catch (error) {
+      reportCallbackError(error);
     }
   },
 
   executeUnmount(record) {
-    if (record.onUnmount) {
-      record.state = "UNMOUNTING";
-      record.onUnmount();
-      record.onUnmount = null;
+    record.mounted = false;
+    const cleanup = record.cleanup;
+    record.cleanup = null;
+    if (cleanup) {
+      try { cleanup(); }
+      catch (error) { reportCallbackError(error); }
     }
-    record.state = "IDLE";
   },
 
-  initializeObservers() {
-    if (this.intersectionObserver) return;
+  // Retained conditional ranges are detached deliberately. Keep their
+  // registrations so replay hooks can run when they are restored.
+  suspendRange(instance, { preserveMount = false } = {}) {
+    if (!this.active.size && !this.hasSuspended) return;
+    const roots = instance.end ? instance.nodes() : [instance.element];
+    const elements = roots.flatMap(elementsIn);
+    for (const element of elements) {
+      const record = this.registry.get(element);
+      if (!record || element.isConnected) continue;
+      if (this.active.has(record)) {
+        record.suspended = true;
+        this.hasSuspended = true;
+        this.deactivate(record);
+      }
+      if (record.suspended && !preserveMount) this.executeUnmount(record);
+    }
+  },
 
-    this.intersectionObserver = new IntersectionObserver(
-      (entries) => this.handleIntersection(entries),
-      { threshold: [0, 0.95] }, // Track both "gone" and "fully there"
-    );
+  resumeRange(instance) {
+    if (!this.hasSuspended) return;
+    const roots = instance.end ? instance.nodes() : [instance.element];
+    for (const element of roots.flatMap(elementsIn)) {
+      const record = this.registry.get(element);
+      if (!record?.suspended) continue;
+      record.suspended = false;
+      // A once-only hook that was already mounted and cleaned up stays done.
+      if (record.mounted || !record.hasMounted || record.replayOnVisible)
+        this.activate(record);
+    }
+  },
 
-    // this removes it entirely
-    this.mutationObserver = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        for (const node of mutation.removedNodes) {
-          if (this.registry.has(node)) {
-            const record = this.registry.get(node);
-            this.executeUnmount(record);
-            this.intersectionObserver.unobserve(node);
-            this.registry.delete(node);
-          }
+  handleRemoval(mutations) {
+    if (!this.active.size) return;
+    for (const { removedNodes } of mutations) {
+      for (const root of removedNodes) {
+        // Moving an existing keyed node within the document is not removal.
+        if (root.nodeType !== 1 || root.isConnected) continue;
+        for (const element of elementsIn(root)) {
+          const record = this.registry.get(element);
+          if (record && this.active.has(record) && !element.isConnected)
+            this.unregister(element);
         }
       }
-    });
+    }
+  },
 
-    this.mutationObserver.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
+  refreshViewport() {
+    const size = viewportSize();
+    if (this.viewport?.width === size.width && this.viewport?.height === size.height) return;
+    this.viewport = size;
+    for (const record of this.active) this.refresh(record);
+  },
+
+  onViewportResize: () => LIFE_CYCLE_REGISTRY.refreshViewport(),
+
+  initializeObservers() {
+    if (this.mutationObserver) return;
+    this.viewport = viewportSize();
+    this.mutationObserver = new MutationObserver(mutations => this.handleRemoval(mutations));
+    this.mutationObserver.observe(document, { childList: true, subtree: true });
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(entries => {
+        this.refreshViewport();
+        for (const { target } of entries) {
+          const record = this.registry.get(target);
+          if (record) this.refresh(record);
+        }
+      });
+      // Also account for viewport width changes caused by scrollbar changes.
+      this.resizeObserver.observe(document.documentElement, { box: "border-box" });
+    }
+    window.addEventListener("resize", this.onViewportResize);
+  },
+
+  disconnectObservers() {
+    this.mutationObserver?.disconnect();
+    this.resizeObserver?.disconnect();
+    this.mutationObserver = null;
+    this.resizeObserver = null;
+    window.removeEventListener("resize", this.onViewportResize);
   },
 };
 

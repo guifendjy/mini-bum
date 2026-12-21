@@ -170,8 +170,8 @@ preserved. Use a signal's `derived` method for values computed from state.
 | `$bind`           | Two-way binding for inputs, textareas, and selects.                                 |
 | `$bindGroup`      | Radio group selection uses a primitive signal; checkbox groups use an array signal. |
 | `$descendants`    | Applies props to explicitly selected nodes within the owner.                        |
-| `onMount`         | Called when the registered element is observed as visible; may return cleanup.      |
-| `replayOnVisible` | Replays mount/cleanup as visibility changes; defaults to false.                     |
+| `onMount`         | Called at 80% of the available visible area; may return cleanup.      |
+| `replayOnVisible` | Enables remount after complete viewport exit; defaults to false.                     |
 
 ```js
 const name = $signal("");
@@ -188,9 +188,35 @@ const form = E.div({
 
 Bindings initialize controls from the signal. Seed a signal from an existing
 control's value before adopting it when the current draft should be preserved.
-There is no separate `onUnmount` prop: return cleanup from `onMount` instead.
-Cleanup can run on destruction or observed DOM removal. Hiding retained content
-can run cleanup; restoring it does not guarantee another mount callback.
+
+### Lifecycle visibility
+
+`onMount` runs when at least 80% of the element's maximum geometrically visible
+area is inside the viewport. For ordinary elements this is 80% of their area.
+For taller or wider elements the available height or width is capped at the
+viewport's dimensions. A 2,000px-tall section in an 800px-high viewport can
+mount when 640px of its height is visible and its width is fully visible.
+The threshold adjusts when the element or viewport resizes, and intersection
+geometry accounts for clipping by scrolling ancestors.
+
+```js
+E.$("#large-section", {
+  replayOnVisible: true,
+  onMount(el) {
+    const timer = setInterval(() => console.log(el.id), 1000);
+    return () => clearInterval(timer);
+  },
+});
+```
+
+By default the hook runs at most once per registration. Return cleanup from
+`onMount`; cleanup runs on destruction or actual DOM removal. Keyed moves
+within the document preserve the lifecycle. With `replayOnVisible: true`,
+cleanup runs after approximately 100 ms completely outside the viewport;
+reentry cancels pending cleanup. The hook can then mount again when sufficient
+area becomes visible. Detaching a retained conditional branch runs cleanup
+immediately. When restored, replay-enabled hooks can mount again and completed
+once-only hooks stay completed.
 
 ### Special Elements
 
@@ -554,8 +580,9 @@ Both branches accept raw element/text/comment nodes, wrappers returned by
 `E.$`, or managed `E.fragment(...)` ranges. Configure descendant bindings on the
 wrappers before passing them. Both branches initialize once; subscriptions,
 event handlers, and nested controllers stay active while hidden. This retains
-memory and continues reactive work for both branches. DOM removal can still run
-`onMount` cleanup; restoring a branch does not promise to replay mount hooks.
+memory and continues reactive work for both branches. Detachment runs mounted
+`onMount` cleanup. Restored branches replay opted-in hooks after reaching the
+visibility threshold, while completed once-only hooks stay completed.
 
 `fallback` requires `node`. Branches must be distinct and must not share nodes
 or contain one another. Attached branch roots must share the chosen parent.
@@ -568,6 +595,54 @@ after the first queued update. Unrelated siblings are retained; original branch
 positions are not restored. Do not append the controller's `.element` again.
 
 `destroy()` releases both branches, including the hidden one, and their bindings.
+
+## DOM writes and unchanged values
+
+Each element wrapper guards writes to its DOM destinations. An unchanged displayed value
+can skip the setter or attribute mutation even when the source data changed or
+props were patched. Comparisons happen per property/attribute, class token, or
+style property, rather than against the whole source object. Attribute values
+are compared as serialized strings; class membership uses booleans, and style
+comparisons account for browser-normalized values and numeric zero.
+
+Given existing markup `<article id="profile"><span></span></article>`, adopt
+the article once and bind the ID to both its attribute and the existing span.
+
+```js
+const state = $signal({ id: 42, revision: 0 });
+const id = state.derived(row => row.id);
+const props = {
+  "data-profile-id": id,
+  $descendants: { span: { textContent: id } },
+};
+E.$("#profile", props);
+state.value = { id: "42", revision: 1 };
+```
+
+Changing the number `42` to the string `"42"` makes the ID signal notify its
+bindings. The guard skips both writes because the DOM already contains "42".
+Changing only the revision leaves the derived ID equal, so the signal itself
+suppresses the notification before the guard runs.
+
+The owner retains small observations of successful content/style writes across
+prop patches and releases them during binding disposal or destruction. Ordinary
+props still initialize once, including empty reflected attributes. Initial
+`textContent`/`innerHTML` applies to adopted content; later equivalent content
+patches can retain the existing child nodes. This does not make content props
+safe for preserving arbitrary adopted descendants: use `$descendants` for that.
+
+Form bindings compare live `value`, `checked`, and option `selected` state before
+assigning, so edits and selection changes are accounted for. Each checkbox/radio
+or multiple-select option is checked independently. Whole class/style replacement
+and later per-entry bindings use the current DOM state. Outside edits are checked
+when a binding runs again; MiniBum does not watch and repair them continuously.
+
+Signal notification timing and prop patching APIs are unchanged. A skipped DOM
+write does not skip refreshing event closures or subscriptions. User-defined
+property setters, object/function-valued properties, custom-element property
+setters, `outerHTML`, and layout-dependent `innerText`/`outerText` keep their
+assignment behavior. No new option or deep
+comparison of application data is required.
 
 ## Public entry points and types
 

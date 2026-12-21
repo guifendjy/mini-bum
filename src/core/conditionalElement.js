@@ -1,4 +1,5 @@
 import Element from "./element.js";
+import LIFE_CYCLE_REGISTRY from "./utils/LIFE_CYCLE_REGISTRY.js";
 import Fragment from "./fragment.js";
 import { insertRange, detachRange } from "./utils/range.js";
 import { registerController } from "./utils/isNotElementInstance.js";
@@ -168,7 +169,12 @@ export default class ConditionalElement {
       }
     }
     anchorParent.insertBefore(this.element, reference);
-    for (const branch of branches) if (!branch.instance.element) branch.instance.render();
+    for (const branch of branches) {
+      if (!branch.instance.element) branch.instance.render();
+      // Rendering a fragment can temporarily move its adopted roots off-page
+      // before the first queued conditional update restores the active branch.
+      LIFE_CYCLE_REGISTRY.suspendRange(branch.instance, { preserveMount: true });
+    }
     this.#retained = primary.instance;
     this.#fallback = alternate?.instance || null;
     this.#options = {};
@@ -211,7 +217,9 @@ export default class ConditionalElement {
       if (inactive) detachRange(inactive);
       if (active && this.element.nextSibling !== active.element) {
         insertRange(active, this.element.parentNode, this.element.nextSibling);
+        LIFE_CYCLE_REGISTRY.resumeRange(active);
       }
+      if (inactive) LIFE_CYCLE_REGISTRY.suspendRange(inactive);
       return;
     }
 
@@ -258,8 +266,14 @@ export default class ConditionalElement {
     for (const unsubscribe of this.#unsubscribers) unsubscribe();
     this.#unsubscribers = [];
     this.#cleanup();
-    this.#retained?.destroy();
-    this.#fallback?.destroy();
+    if (this.#retained) {
+      LIFE_CYCLE_REGISTRY.suspendRange(this.#retained);
+      this.#retained.destroy();
+    }
+    if (this.#fallback) {
+      LIFE_CYCLE_REGISTRY.suspendRange(this.#fallback);
+      this.#fallback.destroy();
+    }
     this.#fallback = null;
     this.#retained = null;
     this.#lastEvaluation = undefined;

@@ -217,9 +217,16 @@ False or null values clear individual style properties; numeric zero is preserve
 
 ### Lifecycle: `onMount` and its cleanup
 
-`onMount(el)` runs when the registered element is observed as visible. It may
-return a cleanup function; there is no separate `onUnmount` prop. Cleanup runs
-on destruction or observed DOM removal.
+`onMount(el)` runs when at least 80% of the element's maximum geometrically
+visible area is inside the viewport. For an element that fits in the viewport,
+this means 80% of its own area. For a taller or wider element, the available
+height or width is capped at the viewport's size. For example, a 2,000px-tall
+section in an 800px-high viewport can mount when 640px of its height is visible
+and its width is fully visible. Intersection geometry accounts for clipping by
+scrolling ancestors. The threshold adjusts when the element or viewport resizes.
+
+The hook may return a cleanup function. Cleanup runs on destruction or actual
+DOM removal. Moving a mounted node within the document preserves its lifecycle.
 
 ```js
 new Element(
@@ -231,12 +238,16 @@ new Element(
     },
   },
   "I live and die with the DOM",
-);
+).render(document.body);
 ```
 
-Use `replayOnVisible: true` to replay the hook as visibility changes.
-Retained conditional detachment can run cleanup; reinsertion does not guarantee
-that the hook will run again.
+By default the hook runs at most once per registration, even when the element
+scrolls offscreen. Use `replayOnVisible: true` to run cleanup after approximately
+100 ms completely outside the viewport, and mount again after the visibility
+threshold is reached. Reentry cancels pending cleanup. Detaching a retained
+conditional branch runs cleanup immediately; a replay-enabled hook can mount
+again when the same branch is restored and becomes sufficiently visible.
+A hook that has never mounted can still mount on its first visible appearance.
 
 ### Directive Definitions
 
@@ -245,8 +256,8 @@ Directives are property keys prefixed with $ (or onMount) that trigger internal 
 - $ref: Capture the rendered DOM node into a Signal; reset to null on destroy.
 - $bind: Two-way binding for form inputs and selects.
 - $bindGroup: Group binding for radio/checkbox sets (radio -> single value, checkbox -> array).
-- onMount: Lifecycle hook (must be a function).
-- replayOnVisible: If true, re-runs mount/unmount hooks when visibility changes. Defaults to false; hooks run once, and cleanup runs when the node leaves the DOM.
+- onMount: Lifecycle hook (must be a function). See [lifecycle and cleanup](#lifecycle-onmount-and-its-cleanup).
+- replayOnVisible: Defaults to false. Enables cleanup after complete viewport exit and remount on sufficient visibility.
 
 Example:
 
@@ -586,8 +597,9 @@ visible.value = false; // Detach it; retain it for the next toggle.
   by default, the anchor is inserted immediately before the existing node.
 - An initially false condition detaches the node on the first queued update.
   Bindings and listeners remain active while the node is retained off the page.
-  Detachment is a real DOM removal, so existing `onMount` cleanup can run;
-  this mode does not promise to replay mount hooks when the node returns.
+  Detachment runs `onMount` cleanup for mounted hooks. When the branch returns,
+  hooks with `replayOnVisible: true` can mount again once sufficiently visible.
+  Once-only hooks that have already mounted stay completed.
 - Node identity and existing descendants survive toggles. A retained `Fragment`
   detaches and restores its entire range, including its boundary comments.
   For an empty or detached fragment, supply `parent`. Explicit `$descendants`
@@ -661,8 +673,9 @@ Both branches accept raw element/text/comment nodes, `Element` wrappers around
 existing nodes, or managed fragments. Configure descendant bindings on the
 wrappers before passing them. Both branches initialize once; subscriptions,
 event handlers, and nested controllers stay active while hidden. This retains
-memory and continues reactive work for both branches. DOM removal can still run
-`onMount` cleanup; restoring a branch does not promise to replay mount hooks.
+memory and continues reactive work for both branches. Detachment runs mounted
+`onMount` cleanup. Restored branches replay opted-in hooks after reaching the
+visibility threshold, while completed once-only hooks stay completed.
 
 `fallback` requires `node`. Branches must be distinct and must not share nodes
 or contain one another. Attached branch roots must share the chosen parent.
@@ -675,6 +688,54 @@ after the first queued update. Unrelated siblings are retained; original branch
 positions are not restored. Do not append the controller's `.element` again.
 
 `destroy()` releases both branches, including the hidden one, and their bindings.
+
+## DOM writes and unchanged values
+
+Each Element guards writes to its DOM destinations. An unchanged displayed value
+can skip the setter or attribute mutation even when the source data changed or
+props were patched. Comparisons happen per property/attribute, class token, or
+style property, rather than against the whole source object. Attribute values
+are compared as serialized strings; class membership uses booleans, and style
+comparisons account for browser-normalized values and numeric zero.
+
+Given existing markup `<article id="profile"><span></span></article>`, adopt
+the article once and bind the ID to both its attribute and the existing span.
+
+```js
+const state = $signal({ id: 42, revision: 0 });
+const id = state.derived(row => row.id);
+const props = {
+  "data-profile-id": id,
+  $descendants: { span: { textContent: id } },
+};
+new Element(document.querySelector("#profile"), props).render();
+state.value = { id: "42", revision: 1 };
+```
+
+Changing the number `42` to the string `"42"` makes the ID signal notify its
+bindings. The guard skips both writes because the DOM already contains "42".
+Changing only the revision leaves the derived ID equal, so the signal itself
+suppresses the notification before the guard runs.
+
+The owner retains small observations of successful content/style writes across
+prop patches and releases them during binding disposal or destruction. Ordinary
+props still initialize once, including empty reflected attributes. Initial
+`textContent`/`innerHTML` applies to adopted content; later equivalent content
+patches can retain the existing child nodes. This does not make content props
+safe for preserving arbitrary adopted descendants: use `$descendants` for that.
+
+Form bindings compare live `value`, `checked`, and option `selected` state before
+assigning, so edits and selection changes are accounted for. Each checkbox/radio
+or multiple-select option is checked independently. Whole class/style replacement
+and later per-entry bindings use the current DOM state. Outside edits are checked
+when a binding runs again; MiniBum does not watch and repair them continuously.
+
+Signal notification timing and prop patching APIs are unchanged. A skipped DOM
+write does not skip refreshing event closures or subscriptions. User-defined
+property setters, object/function-valued properties, custom-element property
+setters, `outerHTML`, and layout-dependent `innerText`/`outerText` keep their
+assignment behavior. No new option or deep
+comparison of application data is required.
 
 ## Public entry points and types
 

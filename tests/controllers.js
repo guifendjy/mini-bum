@@ -476,5 +476,265 @@ await test('synchronous reads across bundles and one DOM update per batch', asyn
   output.destroy();
 });
 
+// Count real DOM mutations, including writes that preserve the visible result.
+function watchWrites(node) {
+  const records = [];
+  const observer = new MutationObserver(batch => records.push(...batch));
+  observer.observe(node, {subtree:true, attributes:true, childList:true, characterData:true});
+  return {
+    take() { records.push(...observer.takeRecords()); return records.splice(0); },
+    stop() { observer.disconnect(); },
+  };
+}
+
+await test('write guard skips unchanged row output but refreshes event closures', async host => {
+  const items = $signal([{id:'a', name:'Ada', revision:0}]);
+  let clicked;
+  const props = item => ({title:item.name, $descendants:{span:{textContent:item.name},button:{onclick:()=>clicked=item.revision}}});
+  const row = item => new Element('li',props(item),[new Element('span'),new Element('button',{textContent:'Open'})]);
+  const list = new ListElement(items,row,{key:item=>item.id,parent:host}).render();
+  await flush();
+  const span = host.querySelector('span'), text = span.firstChild;
+  const writes = watchWrites(host);
+  items.value = [{id:'a',name:'Ada',revision:1}]; await flush();
+  assert(writes.take().length===0 && span.firstChild===text,'unchanged row output mutated DOM');
+  host.querySelector('button').click(); assert(clicked===1,'event closure stale');
+  items.value = [{id:'a',name:'Grace',revision:2}]; await flush();
+  assert(span.textContent==='Grace' && writes.take().length>0,'changed output skipped');
+  writes.stop(); list.destroy();
+});
+
+await test('write guard avoids duplicate initialization of reactive class and normalized style', async host => {
+  const node=document.createElement('div'); host.append(node);
+  const color=$signal('rgb(255,0,0)'), active=$signal(true);
+  const writes=watchWrites(node);
+  const owner=new Element(node,{class:{active},style:{color}}).render();
+  const initial=writes.take();
+  assert(initial.filter(record=>record.attributeName==='style').length===1,'style initialized twice');
+  assert(initial.filter(record=>record.attributeName==='class').length===1,'class initialized twice');
+  owner.updateProps(new Element('div',{className:{active},style:{color}}));
+  assert(writes.take().length===0,'rebinding normalized style wrote again');
+  owner.updateProps(new Element('div',{class:'other',style:'color: blue'})); writes.take();
+  owner.updateProps(new Element('div',{className:{active},style:{color}}));
+  assert(node.classList.contains('active') && node.style.color==='rgb(255, 0, 0)','whole replacement left stale cache');
+  node.style.color='green'; node.classList.remove('active'); writes.take();
+  owner.updateProps(new Element('div',{class:{active},style:{color}}));
+  assert(node.style.color==='rgb(255, 0, 0)' && node.classList.contains('active'),'external state was not repaired');
+  writes.stop(); owner.destroy();
+});
+
+await test('write guard preserves content identity across patches and initializes adopted content', async host => {
+  host.innerHTML='<p><b>Ada</b></p>';
+  const node=host.firstChild;
+  const owner=new Element(node,{textContent:'Ada'}).render();
+  assert(node.firstChild.nodeType===3,'initial adoption failed to apply textContent');
+  const text=node.firstChild, writes=watchWrites(node);
+  owner.updateProps(new Element('p',{textContent:'Ada'}));
+  assert(writes.take().length===0 && node.firstChild===text,'unchanged text replaced');
+  node.append(document.createComment('outside')); writes.take();
+  owner.updateProps(new Element('p',{textContent:'Ada'}));
+  assert(node.childNodes.length===1 && writes.take().length>0,'content shape change ignored');
+  owner.updateProps(new Element('p',{innerHTML:'<br/>'})); writes.take();
+  const br=node.firstChild;
+  owner.updateProps(new Element('p',{innerHTML:'<br/>'}));
+  assert(node.firstChild===br && writes.take().length===0,'normalized HTML rewritten');
+  writes.stop(); owner.destroy();
+});
+
+await test('write guard handles attributes, removal, SVG, and external edits', async host => {
+  const node=document.createElement('div'); host.append(node);
+  const owner=new Element(node,{'aria-hidden':false,'data-count':0,hidden:true}).render();
+  const writes=watchWrites(node);
+  owner.updateProps(new Element('div',{'aria-hidden':'false','data-count':'0',hidden:true}));
+  assert(writes.take().length===0,'serialized attributes rewritten');
+  owner.updateProps(new Element('div',{'aria-hidden':null,hidden:false})); writes.take();
+  owner.updateProps(new Element('div',{'aria-hidden':null,hidden:false}));
+  assert(writes.take().length===0 && !node.hasAttribute('aria-hidden') && !node.hidden,'removal repeated');
+  node.title='outside'; writes.take();
+  owner.updateProps(new Element('div',{title:'model'}));
+  assert(node.title==='model','property edit not repaired');
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','use'); host.append(svg);
+  const svgOwner=new Element(svg,{'xlink:href':'#icon',class:{active:true}}).render();
+  const svgWrites=watchWrites(svg);
+  svgOwner.updateProps(new Element(svg,{'xlink:href':'#icon',className:{active:true}}));
+  assert(svgWrites.take().length===0 && svg.getAttributeNS('http://www.w3.org/1999/xlink','href')==='#icon','SVG guard failed');
+  svgWrites.stop();writes.stop();svgOwner.destroy();owner.destroy();
+});
+
+// Proxies count platform setter calls without replacing native descriptors.
+// Keep nodes detached: DOM insertion APIs require the actual native node.
+function setterProbe(node, property) {
+  let calls=0;
+  const proxy=new Proxy(node,{
+    get(target,key) { const value=Reflect.get(target,key,target); return typeof value==='function' ? value.bind(target) : value; },
+    set(target,key,value) { if(key===property) calls++; return Reflect.set(target,key,value,target); },
+  });
+  return {proxy, calls:()=>calls, reset:()=>{calls=0;}};
+}
+
+await test('write guard checks live input and group state per control', async () => {
+  const checked=$signal(true), input=document.createElement('input'); input.type='checkbox';
+  const probe=setterProbe(input,'checked');
+  const owner=new Element(probe.proxy,{$bind:checked}).render(); probe.reset();
+  owner.updateProps(new Element('input',{$bind:checked}));
+  assert(probe.calls()===0,'boolean binding compares to string');
+  input.checked=false;
+  owner.updateProps(new Element('input',{$bind:checked}));
+  assert(probe.calls()===1 && input.checked,'live checkbox state ignored');
+  owner.destroy();
+  const selected=$signal(['a']), row=document.createElement('input'); row.type='checkbox'; row.value='a';
+  const group=setterProbe(row,'checked');
+  const groupOwner=new Element(group.proxy,{$bindGroup:selected}).render(); group.reset();
+  selected.value=['a','b']; await flush();
+  assert(group.calls()===0 && row.checked,'unchanged group member assigned');
+  selected.value=['b']; await flush();
+  assert(group.calls()===1 && !row.checked,'changed group member skipped');
+  groupOwner.destroy();
+  const field=document.createElement('input'), value=$signal('Ada'), fieldProbe=setterProbe(field,'value');
+  const fieldOwner=new Element(fieldProbe.proxy,{$bind:value}).render(); fieldProbe.reset();
+  field.value='typed'; field.dispatchEvent(new Event('input')); await flush();
+  assert(value.value==='typed' && fieldProbe.calls()===0,'input echo moved through setter');
+  fieldOwner.destroy();
+});
+
+await test('write guard skips select assignments and restores selection after option changes', async () => {
+  const select=document.createElement('select'); select.innerHTML='<option value="a">A</option><option value="b">B</option>';
+  const value=$signal('b'), probe=setterProbe(select,'value');
+  const owner=new Element(probe.proxy,{$bind:value}).render(); probe.reset();
+  owner.updateProps(new Element('select',{$bind:value}));
+  assert(probe.calls()===0,'unchanged select assigned');
+  select.value='a'; owner.updateProps(new Element('select',{$bind:value}));
+  assert(select.value==='b' && probe.calls()===1,'live select state ignored');
+  value.value='missing'; await flush(); probe.reset();
+  select.insertAdjacentHTML('beforeend','<option value="missing">Missing</option>');
+  select.selectedIndex=-1;
+  owner.updateProps(new Element('select',{$bind:value}));
+  assert(select.value==='missing' && probe.calls()===1,'new option not selected');
+  owner.destroy();
+});
+
+await test('write guard retains custom setter behavior', async host => {
+  const node=document.createElement('div'); let calls=0, current='';
+  Object.defineProperty(node,'title',{get:()=>current,set:value=>{calls++;current=value;},configurable:true});
+  const owner=new Element(node,{title:'Ada'}).render(host);
+  owner.updateProps(new Element('div',{title:'Ada'}));
+  assert(calls===2,'user-defined setter suppressed');
+  const name='minibum-guard-probe';
+  if(!customElements.get(name)) customElements.define(name,class extends HTMLElement { set value(value) { this.calls=(this.calls||0)+1; this.current=value; } get value(){return this.current;} });
+  const custom=document.createElement(name), customOwner=new Element(custom,{value:'Ada'}).render(host);
+  customOwner.updateProps(new Element(name,{value:'Ada'}));
+  assert(custom.calls===2,'custom element setter suppressed');
+  customOwner.destroy(); owner.destroy();
+});
+
+await test('write guard works for wrapper adoption, hidden branches, and final batch values', async host => {
+  const node=document.createElement('p');node.textContent='Ada';host.append(node);
+  const state=wrapperSignal({name:'Ada',count:0}), name=state.derived(value=>value.name);
+  const visible=wrapperSignal(false);
+  const wrapper=E.$(node,{textContent:name});
+  const cond=E.cond.adopt(visible,{node:wrapper}).render(); await flush();
+  const text=node.firstChild, writes=watchWrites(node);
+  wrapper.updateProps(E.p({textContent:name}));
+  state.value={name:'Grace',count:1};state.value={name:'Ada',count:2};await flush();
+  assert(writes.take().length===0 && node.firstChild===text,'unchanged hidden batch wrote');
+  state.value={name:'Grace',count:3};await flush();
+  assert(node.textContent==='Grace' && writes.take().length===1,'hidden changed value not applied once');
+  visible.value=true;await flush();assert(node.parentNode===host,'retained branch not restored');
+  writes.stop();cond.destroy();
+  state.value={name:'after',count:4};await flush();assert(node.textContent==='Grace','binding survived destroy');
+});
+
+await test('write guard initializes empty reflected props and repeated null removal', async host => {
+  const owner=new Element('div',{title:'',className:'',style:''}).render(host), node=owner.element;
+  assert(node.hasAttribute('title') && node.hasAttribute('class') && node.hasAttribute('style'),'empty reflected props not initialized');
+  const writes=watchWrites(node);
+  owner.updateProps(new Element('div',{title:null,style:null}));writes.take();
+  owner.updateProps(new Element('div',{title:null,style:null}));
+  assert(writes.take().length===0 && !node.hasAttribute('title') && !node.hasAttribute('style'),'null property removal repeated');
+  writes.stop();owner.destroy();
+});
+
+await test('write guard compares each radio and multiple-select option independently', async () => {
+  const selected=$signal('a'), radio=document.createElement('input');radio.type='radio';radio.value='a';
+  const probe=setterProbe(radio,'checked');
+  const owner=new Element(probe.proxy,{$bindGroup:selected}).render();probe.reset();
+  selected.value='b';await flush();assert(probe.calls()===1 && !radio.checked,'radio change skipped');
+  selected.value='c';await flush();assert(probe.calls()===1,'unchanged radio assigned');
+  radio.checked=true;owner.updateProps(new Element('input',{$bindGroup:selected}));
+  assert(!radio.checked && probe.calls()===2,'external radio state not repaired');owner.destroy();
+  const select=document.createElement('select');select.multiple=true;
+  select.innerHTML='<option value="a">A</option><option value="b">B</option>';
+  const first=setterProbe(select.options[0],'selected'), second=setterProbe(select.options[1],'selected');
+  const proxy=new Proxy(select, {get(target,key){if(key==='options') return [first.proxy,second.proxy];const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;}});
+  const values=$signal(['a']), multi=new Element(proxy,{$bind:values}).render();first.reset();second.reset();
+  values.value=['a','b'];await flush();
+  assert(first.calls()===0 && second.calls()===1,'unaffected option was assigned');
+  multi.destroy();
+});
+
+await test('write guard does not introduce layout-dependent text reads', async () => {
+  const node=document.createElement('div');let reads=0,writes=0;
+  const proxy=new Proxy(node,{
+    get(target,key){if(key==='innerText') reads++;const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;},
+    set(target,key,value){if(key==='innerText') writes++;return Reflect.set(target,key,value,target);},
+  });
+  const owner=new Element(proxy,{innerText:'Ada'}).render();
+  owner.updateProps(new Element('div',{innerText:'Ada'}));
+  assert(reads===0 && writes===2,'guard introduced a layout-dependent getter');
+  owner.destroy();
+});
+
+await test('adopted select resolves empty and duplicate values like a native assignment', async host => {
+  host.innerHTML='<select><option value="">None</option><option value="x">A</option><option value="x">B</option></select>';
+  const node=host.firstChild;
+  node.selectedIndex=-1;
+  const value=wrapperSignal('');
+  const owner=E.$(node,{$bind:value});
+  assert(node.selectedIndex===0,'empty option was not selected');
+  node.selectedIndex=2;
+  value.value='x';
+  await flush();
+  assert(node.selectedIndex===1,'duplicate value did not select first match');
+  owner.destroy();
+});
+
+await test('adopted link can switch from relative to absolute URL', async host => {
+  host.innerHTML='<a>Link</a>';
+  const node=host.firstChild, href=wrapperSignal('./page');
+  const owner=E.$(node,{href});
+  href.value=node.href;
+  await flush();
+  assert(node.getAttribute('href')===href.value,'relative URL was left in markup');
+  owner.destroy();
+});
+
+for (const wrapper of [false,true]) {
+  await test((wrapper?'wrapper':'core') + ': adopted bindings handle repeated serialized values and cleanup', async host => {
+    host.innerHTML='<article><span>Server</span><input type="checkbox"></article>';
+    const root=host.firstChild, label=root.firstChild, box=root.lastChild;
+    const source=(wrapper?wrapperSignal:$signal)({id:7,active:true});
+    const id=source.derived(row=>row.id), active=source.derived(row=>row.active);
+    const props={'data-id':id,$descendants:{span:{textContent:id},input:{checked:active}}};
+    const owner=wrapper?E.$(root,props):new Element(root,props).render();
+    const text=label.firstChild;
+    let records=[], calls=0;
+    const stop=id.bind(()=>calls++);
+    const observer=new MutationObserver(batch=>records.push(...batch));
+    observer.observe(root,{subtree:true,childList:true,attributes:true,characterData:true});
+    source.value={id:'7',active:false};
+    await flush();
+    assert(calls===2 && records.length===0 && label.firstChild===text && !box.checked,'equal serialized output was rewritten or checkbox skipped');
+    source.value={id:8,active:true};
+    await flush();
+    assert(root===host.firstChild && root.firstChild===label && root.lastChild===box && label.textContent==='8' && root.dataset.id==='8' && box.checked,'binding lost or node replaced');
+    observer.disconnect();
+    stop();
+    owner.disposeBindings();
+    source.value={id:9,active:false};
+    await flush();
+    assert(label.textContent==='8' && root.dataset.id==='8' && box.checked,'disposed bindings still fired');
+  });
+}
+
 results.textContent = `${lines.join('\n')}\n${lines.length - failures}/${lines.length} passed`;
 document.title = failures ? 'FAIL regression tests' : 'PASS regression tests';

@@ -1,0 +1,10 @@
+{
+  "package": "minibum",
+  "version": "2.3.1",
+  "variant": "working-tree build with DOM write guard and viewport-capped onMount",
+  "sha256": {
+    "minibum.wrapper.js": "fd47c9092235707a706895d4fdb38c4a7864c8dd3c591931b830ec4d83a7b75b",
+    "release.js": "91b99a084bb7c20a36cff3cc845c74a4cb7e8792a34174a6c7c5e3a92384a982"
+  },
+  "baselineCommit": "a898acbd73f24ae204658a237bb5166ed15f32b0"
+}

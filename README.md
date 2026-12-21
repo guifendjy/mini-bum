@@ -99,6 +99,16 @@ See the [wrapper guide](./docs/wrapper/README.md) for practical examples and the
 [core guide](./docs/core/README.md) for constructor options, key selection,
 rendering, and cleanup.
 
+## Visibility lifecycle
+
+`onMount` runs when 80% of the maximum visible area of an element is inside
+the viewport. Large sections use the viewport's available width and height,
+so they can mount even when they extend beyond the screen. Return a cleanup
+function from the hook and use `replayOnVisible: true` to replay it after
+leaving and reentering the viewport. See the lifecycle sections in the
+[core guide](./docs/core/README.md#lifecycle-onmount-and-its-cleanup) and
+[wrapper guide](./docs/wrapper/README.md#lifecycle-visibility).
+
 ## Fragments and scoped descendant bindings
 
 `E.fragment(...)` owns a group of siblings using persistent comment boundaries.
