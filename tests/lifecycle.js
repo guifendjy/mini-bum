@@ -1,9 +1,10 @@
+const suffix = new URLSearchParams(location.search).has("min") ? ".min.js" : ".js";
 const bundled = new URLSearchParams(location.search).has("bundles");
 const { Element, ListElement, ConditionalElement, Fragment, $signal } = await import(
-  bundled ? "../dist/minibum.core.js" : "../src/core/index.js"
+  bundled ? "../dist/minibum.core" + suffix : "../src/core/index.js"
 );
 const { default: E, $signal: wrapperSignal } = await import(
-  bundled ? "../dist/minibum.wrapper.js" : "../src/wrapper/index.js"
+  bundled ? "../dist/minibum.wrapper" + suffix : "../src/wrapper/index.js"
 );
 
 const results = document.querySelector("#results");
@@ -32,7 +33,7 @@ async function test(name, fn) {
     lines.push("PASS " + name);
   } catch (error) {
     failures++;
-    lines.push("FAIL " + name + ": " + error.stack);
+    lines.push("FAIL " + name + ": " + error.message + "\n" + error.stack);
   } finally {
     for (const owner of cleanup.reverse()) owner.destroy();
     host.remove();
@@ -126,7 +127,7 @@ await test("resize from ordinary to tall recomputes the observer threshold", asy
 await test("viewport resize updates the achievable area of an unchanged target", async host => {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;left:0;top:0;width:200px;height:400px;border:0";
-  frame.src = "./lifecycle-frame.html" + (bundled ? "?bundles" : "");
+  frame.src = "./lifecycle-frame.html" + location.search;
   host.append(frame);
   const mounts = () => frame.contentDocument?.body?.dataset.mounts;
   await until(() => mounts() === "0", "viewport fixture did not initialize");

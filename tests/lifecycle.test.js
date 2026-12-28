@@ -12,3 +12,39 @@ test("ordinary and oversized targets require 80% of their achievable area", () =
   assert.equal(mountThreshold({ width: 0, height: 400 }, viewport), null);
   assert.equal(mountThreshold({ width: 400, height: 400 }, { width: 0, height: 800 }), null);
 });
+
+test("pooled visibility accepts earlier frame times but ignores entries from prior registrations", async (t) => {
+  const { default: registry } = await import("../src/core/utils/LIFE_CYCLE_REGISTRY.js");
+  const pool = { ...registry, groups: new Map(), registry: new WeakMap(), viewport };
+  class Observer {
+    pending = [];
+    constructor(deliver) { this.deliver = deliver; }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() { return this.pending.splice(0); }
+  }
+  globalThis.IntersectionObserver = Observer;
+  t.after(() => { delete globalThis.IntersectionObserver; });
+  function watch() {
+    const element = { isConnected: true };
+    const record = { element, replayOnVisible: true, onMount: t.mock.fn() };
+    pool.registry.set(element, record);
+    pool.observe(record, 0.8);
+    return record;
+  }
+  const entry = ({element}) => ({
+    target: element, time: 0, boundingClientRect: viewport,
+    intersectionRect: viewport, isIntersecting: true, intersectionRatio: 1,
+  });
+  const first = watch(), peer = watch();
+  const observer = first.group.observer;
+  observer.pending.push(entry(first), entry(peer));
+  pool.unobserve(first);
+  pool.observe(first, 0.8);
+  await Promise.resolve();
+  assert.equal(first.onMount.mock.callCount(), 0);
+  assert.equal(peer.onMount.mock.callCount(), 1);
+  observer.deliver([entry(first)]);
+  assert.equal(first.onMount.mock.callCount(), 1);
+});

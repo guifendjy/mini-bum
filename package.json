@@ -39,6 +39,7 @@
     "build:watch": "rollup -c -w",
     "build:types": "node generate-types.js",
     "test": "node --test tests/diffing.test.js tests/signals.test.js tests/dom-writes.test.js tests/lifecycle.test.js",
+    "test:browser": "node tests/browser.mjs",
     "test:package": "node --test tests/package.test.js",
     "test:types": "tsc --noEmit --strict --target ES2022 --module NodeNext --moduleResolution NodeNext tests/public-api.ts"
   },
@@ -60,6 +61,7 @@
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-terser": "^1.0.0",
     "@typescript/typescript6": "^6.0.2",
+    "playwright-core": "1.66.0",
     "rollup": "^4.63.1",
     "rollup-plugin-dts": "^6.5.1"
   },

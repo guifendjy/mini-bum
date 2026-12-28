@@ -57,10 +57,31 @@ npm run test:types
 npm run test:package
 ```
 
-For native DOM tests, run `python3 tests/serve.py`, then open
+For automated DOM checks, install Python 3 and Chrome, then run the
+following after building. Playwright is a development dependency.
+
+```sh
+npx playwright-core install firefox webkit
+npm run test:browser
+```
+
+Pass `-- firefox webkit` to select engines. Each engine runs the controller
+and lifecycle pages against source, built and minified modules. The tests
+check URL removal and recovery, literal text, rejected HTML props, and
+native TrustedHTML when available. Lifecycle checks include resizing,
+retained nodes and replay. Firefox can report a frame time earlier than
+observer registration, so the runtime identifies stale entries by their
+registration. This prevents a valid first visibility event from being lost.
+
+Verified with Chrome 159, Firefox 162 and Playwright WebKit 27.2.
+All three module variants passed 47 controller and 15 lifecycle cases
+per engine after the fix. The 21 Node tests, build, type checks and
+package test also passed. Safari and mobile devices were not tested.
+
+For manual DOM tests, run `python3 tests/serve.py`, then open
 `http://127.0.0.1:8766/tests/controllers.html` and
 `http://127.0.0.1:8766/tests/lifecycle.html`. Append `?bundles` to test
-the built entry points.
+the built entry points or `?bundles&min` for minified bundles.
 
 ## License
 

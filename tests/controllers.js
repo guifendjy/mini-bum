@@ -1,6 +1,7 @@
+const suffix = new URLSearchParams(location.search).has("min") ? ".min.js" : ".js";
 const bundled = new URLSearchParams(location.search).has('bundles');
-const { Element, Fragment, ListElement, ConditionalElement, $signal } = await import(bundled ? '../dist/minibum.core.js' : '../src/core/index.js');
-const { default: E, $signal: wrapperSignal, $computed } = await import(bundled ? '../dist/minibum.wrapper.js' : '../src/wrapper/index.js');
+const { Element, Fragment, ListElement, ConditionalElement, $signal } = await import(bundled ? '../dist/minibum.core' + suffix : '../src/core/index.js');
+const { default: E, $signal: wrapperSignal, $computed } = await import(bundled ? '../dist/minibum.wrapper' + suffix : '../src/wrapper/index.js');
 
 const results = document.querySelector('#results');
 const lines = [];
@@ -12,7 +13,7 @@ async function test(name, fn) {
   const host = document.createElement('div');
   document.body.append(host);
   try { await fn(host); lines.push(`PASS ${name}`); }
-  catch (error) { failures++; lines.push(`FAIL ${name}: ${error.stack}`); }
+  catch (error) { failures++; lines.push(`FAIL ${name}: ${error.message}\n${error.stack}`); }
   finally { host.remove(); }
 }
 function observable(value) {

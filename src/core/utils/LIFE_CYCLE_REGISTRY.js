@@ -57,7 +57,7 @@ const LIFE_CYCLE_REGISTRY = {
       hasMounted: false,
       suspended: false,
       group: null,
-      observedAt: 0,
+      registration: 0,
       hasEntry: false,
       intersecting: false,
       debounceTimer: null,
@@ -111,15 +111,25 @@ const LIFE_CYCLE_REGISTRY = {
     this.unobserve(record);
     let group = this.groups.get(threshold);
     if (!group) {
-      group = { threshold, count: 0, observer: null };
+      group = { threshold, count: 0, observer: null, revision: 0, removed: new WeakSet() };
       group.observer = new IntersectionObserver(
         entries => this.handleIntersection(group, entries),
         { threshold: threshold === null ? [0] : [0, observerThreshold(threshold)] },
       );
       this.groups.set(threshold, group);
     }
+    // Firefox can timestamp a valid first entry at the start of the frame,
+    // before observe(). Track registrations instead of comparing clocks.
+    if (group.removed.delete(record.element)) {
+      // A pooled observer may still have queued entries for the old target.
+      // Keep peer notifications without calling user hooks during registration.
+      const entries = group.observer.takeRecords();
+      const revision = group.revision;
+      if (entries.length)
+        queueMicrotask(() => this.handleIntersection(group, entries, revision));
+    }
     record.group = group;
-    record.observedAt = performance.now();
+    record.registration = ++group.revision;
     record.hasEntry = false;
     group.count++;
     group.observer.observe(record.element);
@@ -133,7 +143,7 @@ const LIFE_CYCLE_REGISTRY = {
     if (--group.count === 0) {
       group.observer.disconnect();
       this.groups.delete(group.threshold);
-    }
+    } else group.removed.add(record.element);
   },
 
   refresh(record) {
@@ -145,10 +155,10 @@ const LIFE_CYCLE_REGISTRY = {
     this.observe(record, null);
   },
 
-  handleIntersection(group, entries) {
+  handleIntersection(group, entries, revision = group.revision) {
     for (const entry of entries) {
       const record = this.registry.get(entry.target);
-      if (!record || record.group !== group || entry.time < record.observedAt) continue;
+      if (!record || record.group !== group || record.registration > revision) continue;
       record.hasEntry = true;
       const target = entry.boundingClientRect;
       // The implicit observer root can report a larger top-level viewport

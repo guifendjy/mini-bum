@@ -7,8 +7,9 @@
 </style>
 <div id="target">Resize target</div>
 <script type="module">
+  const suffix = new URLSearchParams(location.search).has("min") ? ".min.js" : ".js";
   const bundled = new URLSearchParams(location.search).has("bundles");
-  const { default: E } = await import(bundled ? "../dist/minibum.wrapper.js" : "../src/wrapper/index.js");
+  const { default: E } = await import(bundled ? "../dist/minibum.wrapper" + suffix : "../src/wrapper/index.js");
   document.body.dataset.mounts = "0";
   const owner = E.$("#target", { onMount: () => { document.body.dataset.mounts = "1"; } });
   window.addEventListener("pagehide", () => owner.destroy(), { once: true });
