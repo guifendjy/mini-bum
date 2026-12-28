@@ -78,6 +78,14 @@ All three module variants passed 47 controller and 15 lifecycle cases
 per engine after the fix. The 21 Node tests, build, type checks and
 package test also passed. Safari and mobile devices were not tested.
 
+### Continuous integration
+
+GitHub Actions runs on pull requests, pushes to `main` and manual dispatch.
+The `verify` job runs the Node tests, builds the package, checks types and
+packed exports, then runs the browser suites in Chrome. Firefox and WebKit
+each run the same browser suites in a separate job after a clean install
+and build. A failure in one browser leaves the others running.
+
 For manual DOM tests, run `python3 tests/serve.py`, then open
 `http://127.0.0.1:8766/tests/controllers.html` and
 `http://127.0.0.1:8766/tests/lifecycle.html`. Append `?bundles` to test
