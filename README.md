@@ -20,6 +20,33 @@ npm install minibum
 
 Both entry points include TypeScript declarations and have minified builds.
 
+## Rendering API data
+
+Use a string child or `textContent` for user input. This version rejects
+plain strings passed to [innerHTML](https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML),
+including signal updates. Only use native `TrustedHTML` from an audited
+sanitizing policy. The browser brand alone does not sanitize content.
+Pass null to clear. Where Trusted Types are unavailable, build elements
+or render text instead.
+
+URL props such as `href`, `src`, `action`, `formAction`, `poster` and SVG
+links accept relative paths, fragments and HTTP(S). Links on `a` and `area`
+also accept `mailto:`, `tel:` and `sms:`. Use explicit HTTPS instead of
+`//host`. Other schemes (including data and blob), backslashes and embedded
+ASCII controls are rejected. One rejected candidate drops the whole
+`srcset` or `imagesrcset`. Use simple candidates without embedded commas.
+A rejected URL removes the attribute. A later valid signal value restores
+it. Removing a form action can submit to the current page, so disable
+submission separately when the destination is invalid.
+
+Choose allowed hosts and paths in application code. Keep element and
+property names, CSS, custom setters, event callbacks and DOM nodes under
+developer control. These checks do not sanitize CSS or direct DOM calls.
+Use callbacks for events. Component elements exclude `script`, `style`,
+`base`, `object`, `embed` and SVG `animate`, `animateMotion`,
+`animateTransform` and `set`. Keep trusted scripts and styles in the
+document shell. Props cannot set `srcdoc`, `outerHTML` or `http-equiv`.
+
 ## Development
 
 ```sh

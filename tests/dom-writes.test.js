@@ -82,3 +82,44 @@ test('custom setters keep repeated assignment and thrown writes are retried', ()
   setAttr(node, 'value', 'same', state);
   assert.equal(attempts, 3);
 });
+
+test('URL fields remove rejected values and recover on the next safe update', () => {
+  const {node} = target();
+  node.localName = "a";
+  for (const key of ["href","src","action","formAction","poster","xlink:href","srcSet"]) {
+    for (const value of ["JaVaScRiPt:void(0)", "java\nscript:void(0)", "data:text/html,example", "//other.example", "file:///example"]) {
+      setAttr(node,key,"/safe");
+      assert.equal(node.getAttribute(key),"/safe");
+      setAttr(node,key,value);
+      assert.equal(node.getAttribute(key),null);
+    }
+  }
+  for (const link of ["./local", "#part", "?a=b", "https://example.com", "mailto:test@example.com", "tel:123"]) {
+    setAttr(node,"href",link);
+    assert.equal(node.getAttribute("href"),link);
+  }
+  setAttr(node,"srcset","/one 1x, /two 2x");
+  assert.equal(node.getAttribute("srcset"),"/one 1x, /two 2x");
+  setAttr(node,"srcset","/one 1x, data:text/html,example 2x");
+  assert.equal(node.getAttribute("srcset"),null);
+  let reads=0;
+  setAttr(node,"href",{toString(){reads++;return "/ok"}});
+  assert.equal(reads,1);
+});
+
+test("raw HTML and string event attributes cannot reach DOM setters", () => {
+  const {node}=target();
+  for(const key of ["innerHTML","outerHTML","srcDoc","ONERROR","onload","bad key","__proto__"]) {
+    assert.throws(()=>setAttr(node,key,"markup"),TypeError);
+    assert.equal(node.getAttribute(key),null);
+  }
+});
+
+test("trusted markup must have the native brand and URL updates do not coerce twice", () => {
+  const {node}=target();
+  assert.throws(()=>setAttr(node,"innerHTML",{toString:()=>"<b>text</b>"}),TypeError);
+  let calls=0;
+  setAttr(node,"href",{toString:()=>++calls===1?"/ok":"javascript:void(0)"});
+  assert.equal(node.getAttribute("href"),"/ok");
+  assert.equal(calls,1);
+});

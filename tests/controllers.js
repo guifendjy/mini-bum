@@ -534,10 +534,14 @@ await test('write guard preserves content identity across patches and initialize
   node.append(document.createComment('outside')); writes.take();
   owner.updateProps(new Element('p',{textContent:'Ada'}));
   assert(node.childNodes.length===1 && writes.take().length>0,'content shape change ignored');
-  owner.updateProps(new Element('p',{innerHTML:'<br/>'})); writes.take();
-  const br=node.firstChild;
-  owner.updateProps(new Element('p',{innerHTML:'<br/>'}));
-  assert(node.firstChild===br && writes.take().length===0,'normalized HTML rewritten');
+  if (globalThis.trustedTypes) {
+    const policy = trustedTypes.createPolicy("test-fixed-break", {createHTML: () => "<br/>"});
+    const innerHTML = policy.createHTML("");
+    owner.updateProps(new Element('p',{innerHTML})); writes.take();
+    const br=node.firstChild;
+    owner.updateProps(new Element('p',{innerHTML}));
+    assert(br.localName==="br" && node.firstChild===br && writes.take().length===0,'normalized HTML rewritten');
+  }
   writes.stop(); owner.destroy();
 });
 
@@ -735,6 +739,41 @@ for (const wrapper of [false,true]) {
     assert(label.textContent==='8' && root.dataset.id==='8' && box.checked,'disposed bindings still fired');
   });
 }
+
+await test("URL guards survive adoption, signal updates and cleanup", async host => {
+  const link = document.createElement("a");
+  host.append(link);
+  const url = wrapperSignal("/start");
+  const owner = E.$(link, {href:url, title:url});
+  assert(link.getAttribute("href")==="/start", "safe URL missing");
+  url.value="javascript:void(0)";
+  await flush();
+  assert(!link.hasAttribute("href") && link.title===url.value,"unsafe attribute retained");
+  url.value="/back";
+  await flush();
+  assert(link.getAttribute("href")==="/back", "URL did not recover");
+  owner.disposeBindings();
+  url.value="/after";
+  await flush();
+  assert(link.getAttribute("href")==="/back", "disposed binding active");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg","use");
+  const icon = new Element(svg,{"xlink:href":"#ok"}).render();
+  icon.updateProps(new Element(svg,{"xlink:href":"data:text/html,example"}));
+  assert(!svg.hasAttributeNS("http://www.w3.org/1999/xlink","href"),"unsafe SVG reference retained");
+  icon.destroy();
+});
+
+await test("markup is text unless the caller supplies TrustedHTML", async host => {
+  const value = wrapperSignal("<em>literal</em>");
+  const owner = E.div(value).render(host);
+  assert(!host.querySelector("em") && host.textContent===value.value, "child parsed as HTML");
+  for (const props of [{innerHTML:value.value},{innerHTML:value},{outerHTML:"x"},{srcdoc:"x"},{ONCLICK:"x"},{onclick:"x"}]) {
+    let rejected = false;
+    try { new Element("div",props).render(host); } catch(e) { rejected=e instanceof TypeError; }
+    assert(rejected,"unsafe prop accepted: "+Object.keys(props)[0]);
+  }
+  owner.destroy();
+});
 
 results.textContent = `${lines.join('\n')}\n${lines.length - failures}/${lines.length} passed`;
 document.title = failures ? 'FAIL regression tests' : 'PASS regression tests';

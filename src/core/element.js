@@ -1,3 +1,4 @@
+import { blockedTag } from "./utils/dom-policy.js";
 import LIFE_CYCLE_REGISTRY from "./utils/LIFE_CYCLE_REGISTRY.js";
 import createNode from "./utils/createNode.js";
 import setAttr, { setProperty } from "./utils/setAttributeSmart.js";
@@ -95,12 +96,17 @@ export default class Element {
   constructor(type = "", props = {}, children = []) {
     if (!type) throw new Error("Error: expected at least a type.");
 
+    const tag = typeof type === "string" ? type : type.localName;
+    if (tag && blockedTag(tag))
+      throw new TypeError("Unsupported MiniBum content element: " + tag);
     this.#tag = type;
     this.element = null;
     this.destroy = this.destroy.bind(this);
     this.updateProps = this.updateProps.bind(this);
     this.render = this.render.bind(this);
     this.rawProps = props || {};
+    if (this.#isSignalInterface(this.rawProps.innerHTML))
+      throw new TypeError("Use a text child instead of binding innerHTML.");
 
     // extract props, listeners, bindings, directives
     this.#props = this.#getProps(this.rawProps);
@@ -468,7 +474,12 @@ export default class Element {
 
   #getListeners(props) {
     return Object.entries(props)
-      .map(([key, value]) => this.#isListener(key) && [key, value])
+      .map(([key, value]) => {
+        if (!this.#isListener(key) || value == null) return false;
+        if (typeof value !== "function" && typeof value.handleEvent !== "function")
+          throw new TypeError("MiniBum listener requires a callback: " + key);
+        return [key, value];
+      })
       .filter((v) => v);
   }
 

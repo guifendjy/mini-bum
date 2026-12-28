@@ -104,7 +104,7 @@ signals. Event names such as `onclick` and `oninput` take a handler function.
 | --- | --- |
 | Native properties and attributes | Examples include `id`, `title`, `value`, `checked`, `disabled`, `data-*` and `aria-*`. |
 | `children` | A child or array of children. |
-| `textContent`, `innerHTML` | Text or trusted markup. Setting content can replace existing descendants. |
+| `textContent`, `innerHTML` | Use textContent for strings. innerHTML requires native TrustedHTML or null to clear. Both can replace descendants. |
 | `class`, `className` | Class string, signal, or map of class names to boolean values/signals. `$static` adds always-enabled classes within a map. |
 | `style` | CSS string or, for HTML elements, a property map with static values or signals. Supports CSS custom properties such as `--accent`. |
 | `on<event>` | Native event handler, using the browser event name (e.g. `onclick`). |

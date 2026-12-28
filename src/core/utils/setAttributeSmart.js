@@ -1,3 +1,5 @@
+import { blockedAttribute, safeURL, urlAttribute } from "./dom-policy.js";
+
 const propMap = {
   class: "className",
   for: "htmlFor",
@@ -19,6 +21,41 @@ const propMap = {
  *  */
 
 export default function setAttr(el, name, value, state = new Map()) {
+  // Strings are never parsed as HTML. Keep the native brand intact when
+  // the caller supplies a browser-created TrustedHTML object.
+  if (name === "innerHTML") {
+    if (value == null) {
+      setProperty(el, "textContent", "", state);
+      return;
+    }
+    if (!globalThis.trustedTypes?.isHTML(value))
+      throw new TypeError("MiniBum innerHTML requires TrustedHTML. Use textContent for strings.");
+    const previous = state.get("trustedHTML");
+    if (previous?.value === value && previous.first === el.firstChild &&
+        previous.last === el.lastChild && previous.output === el.innerHTML) return;
+    el.innerHTML = value;
+    state.set("trustedHTML", {
+      value, output: el.innerHTML, first: el.firstChild, last: el.lastChild,
+    });
+    return;
+  }
+  if (blockedAttribute(name))
+    throw new TypeError("Unsafe MiniBum attribute: " + name);
+  if (urlAttribute(name)) {
+    const safe = safeURL(el.localName, name, value);
+    const xlink = name.toLowerCase() === "xlink:href" &&
+      el.namespaceURI === "http://www.w3.org/2000/svg";
+    if (safe == null) {
+      // Do not write an empty URL property before removal (e.g. img.src).
+      if (xlink) el.removeAttributeNS("http://www.w3.org/1999/xlink", "href");
+      else removeAttribute(el, name);
+    } else if (xlink) {
+      setAttribute(el, "xlink:href", safe, "http://www.w3.org/1999/xlink");
+    } else {
+      applyValue(el, name, safe, state);
+    }
+    return;
+  }
   applyValue(el, name, value, state);
 }
 
@@ -46,11 +83,10 @@ function nativeProperty(el, name) {
 /** @internal Guard a platform property, reading live state for editable controls. */
 export function setProperty(el, name, value, state = new Map(), live = false) {
   // Reading rendered text can force layout; do not introduce that read merely
-  // to avoid a setter. outerHTML replaces the owner itself, so it is unguarded.
+  // to avoid a setter.
   if (
     name === "innerText" ||
     name === "outerText" ||
-    name === "outerHTML" ||
     !nativeProperty(el, name) ||
     (value !== null && typeof value === "object") ||
     typeof value === "function" ||
@@ -88,7 +124,7 @@ export function setProperty(el, name, value, state = new Map(), live = false) {
   }
   const key = "property:" + name;
   const previous = state.get(key);
-  const content = name === "textContent" || name === "innerHTML";
+  const content = name === "textContent";
   const sameShape =
     !content ||
     (previous &&
@@ -152,7 +188,7 @@ function removeAttr(el, name, state) {
       if (key.startsWith("style:")) state.delete(key);
     return;
   }
-  const prop = propMap[name] || name;
+  const prop = Object.hasOwn(propMap, name) ? propMap[name] : name;
   if (name in el) {
     try {
       setProperty(
@@ -160,7 +196,7 @@ function removeAttr(el, name, state) {
         prop,
         typeof el[prop] === "boolean" ? false : "",
         state,
-        prop !== "textContent" && prop !== "innerHTML",
+        prop !== "textContent",
       );
     } catch {}
   }
@@ -176,9 +212,7 @@ function applyValue(el, name, value, state) {
   }
 
   if (isSvg) {
-    if (name === "xlink:href") {
-      setAttribute(el, "href", value, "http://www.w3.org/1999/xlink");
-    } else if (name === "className" || name === "class") {
+    if (name === "className" || name === "class") {
       // note: cannot set prop 'className' onto svg element.
       if (typeof value === "object") {
         setClasses(el, value, state);
@@ -206,7 +240,7 @@ function applyValue(el, name, value, state) {
     return;
   }
 
-  const prop = propMap[name] || name;
+  const prop = Object.hasOwn(propMap, name) ? propMap[name] : name;
 
   if (typeof value === "boolean") {
     if (prop in el) {
