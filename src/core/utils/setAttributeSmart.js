@@ -24,18 +24,21 @@ export default function setAttr(el, name, value, state = new Map()) {
   // Strings are never parsed as HTML. Keep the native brand intact when
   // the caller supplies a browser-created TrustedHTML object.
   if (name === "innerHTML") {
+    // Template markup lives in a separate DocumentFragment.
+    const contents = el.localName === "template" && el.content ? el.content : el;
     if (value == null) {
-      setProperty(el, "textContent", "", state);
+      state.delete("trustedHTML");
+      setProperty(contents, "textContent", "", state);
       return;
     }
     if (!globalThis.trustedTypes?.isHTML(value))
       throw new TypeError("MiniBum innerHTML requires TrustedHTML. Use textContent for strings.");
     const previous = state.get("trustedHTML");
-    if (previous?.value === value && previous.first === el.firstChild &&
-        previous.last === el.lastChild && previous.output === el.innerHTML) return;
+    if (previous?.value === value && previous.first === contents.firstChild &&
+        previous.last === contents.lastChild && previous.output === el.innerHTML) return;
     el.innerHTML = value;
     state.set("trustedHTML", {
-      value, output: el.innerHTML, first: el.firstChild, last: el.lastChild,
+      value, output: el.innerHTML, first: contents.firstChild, last: contents.lastChild,
     });
     return;
   }

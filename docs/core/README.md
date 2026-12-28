@@ -90,7 +90,7 @@ signals. Event names such as `onclick` and `oninput` take a handler function.
 | Prop | Supported values |
 | --- | --- |
 | Native properties and attributes | Examples include `id`, `title`, `value`, `checked`, `disabled`, `data-*` and `aria-*`. |
-| `textContent`, `innerHTML` | Use textContent for strings. innerHTML requires native TrustedHTML or null to clear. Both can replace descendants. |
+| `textContent`, `innerHTML` | Use `textContent` for strings and signals. `innerHTML` accepts static native `TrustedHTML` or `null` to clear. Both can replace descendants. |
 | `class`, `className` | Class string, signal, or map of class names to boolean values/signals. `$static` adds always-enabled classes within a map. |
 | `style` | CSS string or, for HTML elements, a property map with static values or signals. Supports CSS custom properties such as `--accent`. |
 | `on<event>` | Native event handler, using the browser event name (e.g. `onclick`). |
@@ -100,6 +100,12 @@ signals. Event names such as `onclick` and `oninput` take a handler function.
 | `$bindGroup` | Two-way selection binding for radio or checkbox groups. |
 | `onMount` | Visibility-based lifecycle callback, optionally returning cleanup. |
 | `replayOnVisible` | Boolean, defaults to `false`. Enables repeated lifecycle hooks. |
+
+See the [3.0 migration guide](../../README.md#migrating-from-232-to-30)
+for blocked elements, event listener requirements and URL rules. These
+checks apply when creating and adopting elements and when updating props.
+A rejected URL removes the attribute. A later valid signal value restores
+it. MiniBum does not sanitize the rest of an adopted DOM tree.
 
 HTML property aliases include `for`/`htmlFor`, `tabindex`/`tabIndex`,
 `readonly`/`readOnly`, `colspan`/`colSpan` and `rowspan`/`rowSpan`.
@@ -199,6 +205,10 @@ new Element("div", {}, [
 ```
 
 ### Visibility lifecycle
+
+Firefox can report the first intersection with a frame timestamp earlier
+than registration. MiniBum accepts that entry and ignores stale entries
+from prior registrations. No timer or manual replay is needed.
 
 `onMount(el)` runs at 80% of the maximum geometrically visible area. For
 an ordinary element this is 80% of its area. The available width and height of

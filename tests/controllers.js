@@ -776,5 +776,42 @@ await test("markup is text unless the caller supplies TrustedHTML", async host =
   owner.destroy();
 });
 
+await test("migration example keeps literal text and restores the same link", async host => {
+  const title = wrapperSignal("Read <more>");
+  const path = wrapperSignal("/articles/42");
+  const owner = E.a({ href: path, children: E.strong(title) }).render(host);
+  const link = host.firstChild;
+  assert(link.querySelector("strong").textContent === title.value, "text changed");
+  path.value = "data:text/html,example";
+  await flush();
+  assert(!link.hasAttribute("href") && path.value === "data:text/html,example", "URL not isolated");
+  path.value = "/articles/43";
+  await flush();
+  assert(link === host.firstChild && link.getAttribute("href") === path.value, "link not restored");
+  owner.destroy();
+});
+
+await test("blocked tags fail during creation and adoption without changing the node", () => {
+  for (const tag of ["script", "style", "base", "embed", "object", "animate", "animateMotion", "animateTransform", "set"]) {
+    const node = document.createElement(tag);
+    for (const create of [() => E[tag](), () => E.$(node, { title: "changed" })]) {
+      let rejected = false;
+      try { create(); } catch (error) { rejected = error instanceof TypeError; }
+      assert(rejected && !node.hasAttribute("title"), "unexpected handling of " + tag);
+    }
+  }
+});
+
+await test("null clears ordinary and template markup during adoption", () => {
+  for (const tag of ["div", "template"]) {
+    const node = document.createElement(tag);
+    const contents = node.content ?? node;
+    contents.append(document.createElement("strong"));
+    const owner = E.$(node, { innerHTML: null });
+    assert(!contents.firstChild, tag + " retained markup after clearing");
+    owner.destroy();
+  }
+});
+
 results.textContent = `${lines.join('\n')}\n${lines.length - failures}/${lines.length} passed`;
 document.title = failures ? 'FAIL regression tests' : 'PASS regression tests';

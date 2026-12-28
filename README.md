@@ -20,13 +20,46 @@ npm install minibum
 
 Both entry points include TypeScript declarations and have minified builds.
 
+## Migrating from 2.3.2 to 3.0
+
+These changes apply to the 3.x runtime, including both minified entry
+points. An installation of 2.3.2 does not include them.
+
+| Existing use | Upgrade |
+| --- | --- |
+| HTML strings in `innerHTML` | Render text as a child or use `textContent`. Build formatting with elements. A signal bound to `innerHTML` now throws, even if it holds trusted markup. |
+| Dynamic URLs | Review links, forms, SVG references and image candidates against the rules below. Rejected values remove the attribute without changing the signal. |
+| String event props | Use a function or an object with a callable `handleEvent` method. Use the native event spelling, e.g. `onclick`. |
+| Blocked element types or props | Move trusted scripts and styles to the document shell. Check creation, adoption and descendant bindings. Unsupported element types and prohibited props throw `TypeError`. |
+
+For example, keep formatting under application control and bind data
+only to the text and link destination.
+
+```js
+import E, { $signal } from "minibum";
+
+const title = $signal("Read <more>");
+const path = $signal("/articles/42");
+E.a({ href: path, children: E.strong(title) }).render(document.body);
+```
+
+The link shows the literal angle brackets in bold. Updating `path` to a
+rejected scheme removes the link destination. Setting a valid path again
+restores it on the same element.
+
+The Firefox fix needs no application changes. A valid visibility event
+can carry a timestamp earlier than the call to observe the element.
+MiniBum now tracks each registration so an old event cannot mount a
+newly registered element. The 80% visibility threshold, once-only default,
+`replayOnVisible` and cleanup behavior are unchanged.
+
 ## Rendering API data
 
 Use a string child or `textContent` for user input. This version rejects
 plain strings passed to [innerHTML](https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML),
 including signal updates. Only use native `TrustedHTML` from an audited
 sanitizing policy. The browser brand alone does not sanitize content.
-Pass null to clear. Where Trusted Types are unavailable, build elements
+Pass `null` to clear, including the contents of a `template`. Where Trusted Types are unavailable, build elements
 or render text instead.
 
 URL props such as `href`, `src`, `action`, `formAction`, `poster` and SVG
@@ -74,9 +107,7 @@ observer registration, so the runtime identifies stale entries by their
 registration. This prevents a valid first visibility event from being lost.
 
 Verified with Chrome 159, Firefox 162 and Playwright WebKit 27.2.
-All three module variants passed 47 controller and 15 lifecycle cases
-per engine after the fix. The 21 Node tests, build, type checks and
-package test also passed. Safari and mobile devices were not tested.
+The browser suites cover all three module variants. Safari and mobile devices were not tested.
 
 ### Continuous integration
 

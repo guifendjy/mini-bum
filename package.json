@@ -1,7 +1,7 @@
 {
   "name": "minibum",
   "version": "2.3.2",
-  "description": "🍬@2 This is an educational project that explores state management,reactive UI patterns, and DOM rendering using plain JavaScript. it has two parts the core and a wrapper.",
+  "description": "Signal-based DOM rendering and adoption with keyed lists, conditional branches and visibility lifecycle hooks.",
   "module": "./dist/minibum.wrapper.js",
   "types": "./dist/wrapper.d.ts",
   "exports": {

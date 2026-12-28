@@ -47,4 +47,15 @@ test("pooled visibility accepts earlier frame times but ignores entries from pri
   assert.equal(peer.onMount.mock.callCount(), 1);
   observer.deliver([entry(first)]);
   assert.equal(first.onMount.mock.callCount(), 1);
+
+  // A hook can re-register a peer while the same native batch is delivered.
+  const trigger = watch(), moved = watch();
+  trigger.onMount = () => {
+    pool.unobserve(moved);
+    pool.observe(moved, 0.8);
+  };
+  observer.deliver([entry(trigger), entry(moved)]);
+  assert.equal(moved.onMount.mock.callCount(), 0);
+  observer.deliver([entry(moved)]);
+  assert.equal(moved.onMount.mock.callCount(), 1);
 });
